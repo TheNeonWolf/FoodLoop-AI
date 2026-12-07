@@ -42,7 +42,10 @@ function buildUrl(path: string): string {
   return `${base}${path}`;
 }
 
-function demoHeaders(): Record<string, string> {
+function demoHeaders(storeId?: string): Record<string, string> {
+  if (storeId && storeId !== "STORE-001") {
+    return { "X-Demo-Role": "retailer" };
+  }
   return {
     "X-Demo-User-Id": "USER-RET-001",
     "X-Demo-Role": "retailer",
@@ -91,7 +94,8 @@ function normalizeImportResponse(
   const invSummary = (raw.inventory_summary ?? raw) as Record<string, unknown>;
   const totalRows = Number(invSummary.total_rows ?? invSummary.totalRows ?? 0);
   const importedCount = Number(
-    invSummary.inserted_rows ??
+    invSummary.imported_rows ??
+      invSummary.inserted_rows ??
       invSummary.imported_count ??
       invSummary.importedCount ??
       0
@@ -220,7 +224,7 @@ export async function fetchInventory(
   try {
     response = await fetch(
       buildUrl(`/api/v1/inventory?store_id=${encodeURIComponent(storeId)}`),
-      { headers: demoHeaders() }
+      { headers: demoHeaders(storeId) }
     );
   } catch (error) {
     throw new ApiClientError(
@@ -284,7 +288,7 @@ export async function fetchForecastsAndSurplus(
   try {
     const forecastRes = await fetch(
       buildUrl(`/api/v1/forecasts?store_id=${encodeURIComponent(storeId)}`),
-      { headers: demoHeaders() }
+      { headers: demoHeaders(storeId) }
     );
 
     if (!forecastRes.ok) {
@@ -369,7 +373,7 @@ export async function runForecasts(
   try {
     response = await fetch(buildUrl("/api/v1/forecasts/run"), {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...demoHeaders() },
+      headers: { "Content-Type": "application/json", ...demoHeaders(storeId) },
       body: JSON.stringify({
         store_id: storeId,
         horizon_days: horizonDays,
@@ -414,11 +418,11 @@ export async function fetchDonationsAndRequests(
         buildUrl(
           `/api/v1/donations?store_id=${encodeURIComponent(storeId)}&only_available=false`
         ),
-        { headers: demoHeaders() }
+        { headers: demoHeaders(storeId) }
       ),
       fetch(
         buildUrl(`/api/v1/requests?store_id=${encodeURIComponent(storeId)}`),
-        { headers: demoHeaders() }
+        { headers: demoHeaders(storeId) }
       ),
     ]);
 
