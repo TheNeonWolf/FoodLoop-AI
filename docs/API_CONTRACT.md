@@ -115,6 +115,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 - **Sales History (`date + store_id + product_id` — daily aggregate):**
   - **Within the same uploaded file:** Duplicate `(date, store_id, product_id)` rows in the same upload are **rejected** with a row-level `DUPLICATE_IN_FILE` error (multiple rows for the same store/product/date inside one file are treated as ambiguous rather than summed automatically).
   - **Against existing database records (UPSERT):** If `(sale_date, store_id, product_id)` already exists in PostgreSQL, the backend **updates** `units_sold` with the newly uploaded daily aggregate instead of creating a duplicate record, and counts the row under `updated_rows`.
+  - **Product lookup:** Each sales row must match an existing `product_id` (either already in `products` or imported in the same workbook's `inventory` sheet); otherwise the row is rejected with `UNKNOWN_PRODUCT`.
 
 ---
 
@@ -137,21 +138,29 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   - `import_type` (optional query param, default `"auto"`): `"auto"` | `"inventory"` | `"sales"`
     - `"auto"`: imports primary inventory sheet/CSV, and if an `.xlsx` file also contains a `sales_history` sheet, imports that too.
 - **Response (`200 OK`):**
+  - Top-level counts aggregate across all imported sheets in the upload; `inventory_summary` and `sales_summary` provide per-sheet breakdowns (`imported_rows` = newly inserted rows, `updated_rows` = existing rows updated via UPSERT, `skipped_duplicates` = intra-file duplicate rows rejected, `rejected_rows` = total rejected rows including `skipped_duplicates` and validation errors, so `imported_rows + updated_rows + rejected_rows == total_rows`).
 ```json
 {
   "filename": "inventory_template.xlsx",
   "import_type": "auto",
+  "total_rows": 22,
+  "imported_rows": 18,
+  "updated_rows": 2,
+  "rejected_rows": 2,
+  "skipped_duplicates": 1,
   "inventory_summary": {
     "total_rows": 12,
-    "inserted_rows": 8,
+    "imported_rows": 8,
     "updated_rows": 2,
-    "rejected_rows": 2
+    "rejected_rows": 2,
+    "skipped_duplicates": 1
   },
   "sales_summary": {
     "total_rows": 10,
-    "inserted_rows": 10,
+    "imported_rows": 10,
     "updated_rows": 0,
-    "rejected_rows": 0
+    "rejected_rows": 0,
+    "skipped_duplicates": 0
   },
   "errors": [
     {
@@ -173,7 +182,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   ]
 }
 ```
-- **Error (`400 Bad Request`):** Returned if file extension is unsupported (`.xls`, `.txt`, etc.), file is empty/corrupt, or required columns are missing (`missing_columns` listed in `errors`).
+- **Error (`400 Bad Request`):** Returned if file extension is unsupported (`.xls`, `.txt`, etc.), file is empty/corrupt, file exceeds the upload size limit (`413` or `400`), or required columns are missing (`missing_columns` listed in `errors`).
 
 ---
 
