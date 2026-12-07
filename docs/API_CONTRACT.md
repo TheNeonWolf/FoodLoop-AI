@@ -115,6 +115,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 - **Sales History (`date + store_id + product_id` — daily aggregate):**
   - **Within the same uploaded file:** Duplicate `(date, store_id, product_id)` rows in the same upload are **rejected** with a row-level `DUPLICATE_IN_FILE` error (multiple rows for the same store/product/date inside one file are treated as ambiguous rather than summed automatically).
   - **Against existing database records (UPSERT):** If `(sale_date, store_id, product_id)` already exists in PostgreSQL, the backend **updates** `units_sold` with the newly uploaded daily aggregate instead of creating a duplicate record, and counts the row under `updated_rows`.
+  - **Product lookup:** Each sales row must match an existing `product_id` (either already in `products` or imported in the same workbook's `inventory` sheet); otherwise the row is rejected with `UNKNOWN_PRODUCT`.
 
 ---
 
@@ -137,21 +138,29 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   - `import_type` (optional query param, default `"auto"`): `"auto"` | `"inventory"` | `"sales"`
     - `"auto"`: imports primary inventory sheet/CSV, and if an `.xlsx` file also contains a `sales_history` sheet, imports that too.
 - **Response (`200 OK`):**
+  - Top-level counts aggregate across all imported sheets in the upload; `inventory_summary` and `sales_summary` provide per-sheet breakdowns (`imported_rows` = newly inserted rows, `updated_rows` = existing rows updated via UPSERT, `skipped_duplicates` = intra-file duplicate rows rejected, `rejected_rows` = total rejected rows including `skipped_duplicates` and validation errors, so `imported_rows + updated_rows + rejected_rows == total_rows`).
 ```json
 {
   "filename": "inventory_template.xlsx",
   "import_type": "auto",
+  "total_rows": 22,
+  "imported_rows": 18,
+  "updated_rows": 2,
+  "rejected_rows": 2,
+  "skipped_duplicates": 1,
   "inventory_summary": {
     "total_rows": 12,
-    "inserted_rows": 8,
+    "imported_rows": 8,
     "updated_rows": 2,
-    "rejected_rows": 2
+    "rejected_rows": 2,
+    "skipped_duplicates": 1
   },
   "sales_summary": {
     "total_rows": 10,
-    "inserted_rows": 10,
+    "imported_rows": 10,
     "updated_rows": 0,
-    "rejected_rows": 0
+    "rejected_rows": 0,
+    "skipped_duplicates": 0
   },
   "errors": [
     {
@@ -173,17 +182,19 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   ]
 }
 ```
-- **Error (`400 Bad Request`):** Returned if file extension is unsupported (`.xls`, `.txt`, etc.), file is empty/corrupt, or required columns are missing (`missing_columns` listed in `errors`).
+- **Error (`400 Bad Request`):** Returned if file extension is unsupported (`.xls`, `.txt`, etc.), file is empty/corrupt, file exceeds the upload size limit (`413` or `400`), or required columns are missing (`missing_columns` listed in `errors`).
 
 ---
 
 ### 4.3 List Inventory
 - **`GET /api/v1/inventory`**
+- **Store Scoping (Demo Access Control):**
+  - If `X-Demo-User-Id` header references a `retailer` demo user (e.g., `USER-RET-001`), queries are strictly scoped to that retailer's `store_id`; requesting a different `store_id` returns `403 Forbidden` (`DEMO_ACCESS_DENIED`).
 - **Query Parameters (all optional):**
   - `store_id` (string, e.g., `STORE-001`)
   - `category` (string, e.g., `Dairy`)
-  - `expiring_within_days` (integer >= 0, e.g., `3`)
-  - `search` (string, matches `product_id` or `product_name`)
+  - `expiring_within_days` (integer >= 0, e.g., `3` — matches batches expiring between today and `today + expiring_within_days`)
+  - `search` (string, case-insensitive match on `product_id` or `product_name`)
   - `limit` (integer, default `50`, max `200`)
   - `offset` (integer, default `0`)
 - **Response (`200 OK`):**
@@ -215,7 +226,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 ### 4.4 Retrieve Product Details
 - **`GET /api/v1/inventory/{product_id}`**
 - **Path Parameter:** `product_id` (the business `product_code`, e.g., `PROD-101`)
-- **Query Parameter (optional):** `store_id` (filter batches to a specific store)
+- **Query Parameter (optional):** `store_id` (filter batches to a specific store; also respects `X-Demo-User-Id` retailer store scoping)
 - **Response (`200 OK`):**
 ```json
 {
@@ -238,14 +249,16 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   ]
 }
 ```
-- **Error (`404 Not Found`):** If `product_id` does not exist.
+- **Error (`404 Not Found`):** If `product_id` does not exist (or has zero batches in the scoped `store_id` when store scoping is active).
+- **Error (`403 Forbidden`):** If a `retailer` demo user attempts to query a different `store_id`.
 
 ---
 
 ### 4.5 Run Surplus Forecast (Person 2 Integration Endpoint)
 - **`POST /api/v1/forecasts/run`**
-- **Purpose:** Invokes the forecasting service interface (backed by Person 2's ML module or the temporary baseline implementation) to generate surplus predictions for active batches. **Does not auto-create donations.**
-- **Request Body:**
+- **Purpose:** Retrieves active/near-expiry inventory batches and chronological sales history from PostgreSQL, passes them to Person 2's `ForecastProvider` (or the fixture-based `MockForecastProvider` until Person 2's module is connected), validates outputs, and persists `ForecastResult` records with `status="pending_review"`. **Never auto-creates donations or modifies inventory quantities.**
+- **Headers (optional):** `X-Demo-User-Id` (retailer scoping; `403 DEMO_ACCESS_DENIED` on cross-store access)
+- **Request Body (optional JSON; defaults to all matching active batches):**
 ```json
 {
   "store_id": "STORE-001",
@@ -253,11 +266,10 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   "product_ids": ["PROD-101"]
 }
 ```
-*(All fields optional; omitting `store_id` or `product_ids` forecasts across all matching active batches.)*
 - **Response (`200 OK`):**
 ```json
 {
-  "model_version": "baseline-mock-v1",
+  "model_version": "mock-fixture-v1",
   "generated_count": 1,
   "note": "Forecasts are advisory surplus predictions only and do not create donations or assess food safety.",
   "forecasts": [
@@ -266,24 +278,29 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
       "store_id": "STORE-001",
       "product_id": "PROD-101",
       "product_name": "Greek Yogurt 500g",
-      "batch_id": "BATCH-2026-01",
+      "batch_id": "BATCH-2026-101A",
       "stock_quantity": 45,
-      "expiry_date": "2026-12-10",
+      "expiry_date": "2026-12-09",
       "predicted_surplus_qty": 18,
       "confidence_score": 0.82,
       "forecast_horizon_days": 3,
-      "model_version": "baseline-mock-v1",
+      "model_version": "mock-fixture-v1",
       "status": "pending_review",
       "generated_at": "2026-12-07T02:55:00Z"
     }
   ]
 }
 ```
+- **Error Responses:**
+  - `404 STORE_NOT_FOUND` — if `store_id` does not exist.
+  - `502 FORECAST_PROVIDER_ERROR` — if `ForecastProvider.predict(...)` raises an error.
+  - `502 INVALID_FORECAST_OUTPUT` — if provider returns out-of-range quantities (`predicted_surplus_qty > stock_quantity` or `< 0`), invalid `confidence_score`, unknown/duplicate batch keys, or missing predictions.
 
 ---
 
 ### 4.6 Retrieve Forecast Results
 - **`GET /api/v1/forecasts`**
+- **Headers (optional):** `X-Demo-User-Id` (retailer store scoping)
 - **Query Parameters (all optional):**
   - `store_id` (string)
   - `product_id` (string)
@@ -301,13 +318,13 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
       "store_id": "STORE-001",
       "product_id": "PROD-101",
       "product_name": "Greek Yogurt 500g",
-      "batch_id": "BATCH-2026-01",
+      "batch_id": "BATCH-2026-101A",
       "stock_quantity": 45,
-      "expiry_date": "2026-12-10",
+      "expiry_date": "2026-12-09",
       "predicted_surplus_qty": 18,
       "confidence_score": 0.82,
       "forecast_horizon_days": 3,
-      "model_version": "baseline-mock-v1",
+      "model_version": "mock-fixture-v1",
       "status": "pending_review",
       "generated_at": "2026-12-07T02:55:00Z"
     }
@@ -334,9 +351,10 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 ```
 - **Validation & Transaction Rules:**
   - `quantity_listed` must be `> 0`.
-  - If `batch_id` is supplied, validates that `(store_id, product_id, batch_id)` exists and `quantity_listed <= batch.stock_quantity` (else `409 Conflict`).
+  - If `batch_id` is supplied, validates that `(store_id, product_id, batch_id)` exists, `unit_price` and `expiry_date` default from the batch, and total `quantity_listed` across non-cancelled donations for that batch does not exceed `batch.stock_quantity` (else `409 Conflict`).
+  - If `batch_id` is omitted, `expiry_date` (`YYYY-MM-DD`) is required in the request body and `unit_price` defaults to `product.default_unit_price` if omitted.
   - Initializes `quantity_remaining = quantity_listed`, `quantity_reserved = 0`, `quantity_collected = 0`, `status = "available"`.
-  - If `forecast_id` is provided, updates that forecast's status to `"approved"`.
+  - If `forecast_id` is provided, verifies the forecast exists, matches `(store_id, product_id)`, and is not already `approved` (else `409 Conflict`), then marks it `"approved"`.
 - **Response (`201 Created`):**
 ```json
 {
@@ -364,13 +382,13 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 
 ### 4.8 View Available Donations (Charity Marketplace)
 - **`GET /api/v1/donations`**
+- **Purpose:** Retrieve and filter donation listings (separate from AI charity matching, which is exposed at `GET /api/v1/matches`).
 - **Query Parameters (all optional):**
   - `store_id` (string)
   - `category` (string)
   - `status` (`available` | `partially_claimed` | `claimed` | `completed` | `cancelled`)
   - `only_available` (boolean, default `true` — returns listings where `quantity_remaining > 0` and status in `["available", "partially_claimed"]`)
   - `expiring_before` (date `YYYY-MM-DD`)
-  - `charity_id` (string, optional — when provided, calls Person 2's matching interface to attach `match_score` and `match_reasons` for that charity)
   - `limit` (integer, default `50`, max `200`)
   - `offset` (integer, default `0`)
 - **Response (`200 OK`):**
@@ -395,14 +413,42 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
       "expiry_date": "2026-12-10",
       "pickup_window": "2026-12-08 09:00-17:00",
       "status": "partially_claimed",
-      "match_score": 0.91,
-      "match_reasons": ["Category accepted by charity", "Close pickup distance"],
       "created_at": "2026-12-07T03:00:00Z"
     }
   ]
 }
 ```
-*(When `charity_id` is omitted, `match_score` is `null` and `match_reasons` is `[]`.)*
+
+---
+
+### 4.8b Retrieve Charity Matching Recommendations (Person 2 Integration Endpoint)
+- **`GET /api/v1/matches`**
+- **Purpose:** Calls `CharityMatcherProvider` to return ranked charity recommendations for a specific donation listing.
+- **Query Parameters:**
+  - `donation_id` (required integer — target donation listing ID)
+  - `limit` (optional integer, default `20`, max `100`)
+- **Response (`200 OK`):**
+```json
+{
+  "donation_id": 4,
+  "model_version": "heuristic-mock-v1",
+  "matches": [
+    {
+      "charity_id": "CHARITY-001",
+      "charity_name": "City Harvest Kitchen",
+      "location": "Downtown District",
+      "accepted_categories": ["Dairy", "Produce", "Bakery", "Prepared Meals"],
+      "match_score": 0.91,
+      "match_reasons": [
+        "Category 'Dairy' accepted by charity",
+        "Same pickup district (Downtown District)",
+        "High expiry urgency"
+      ]
+    }
+  ]
+}
+```
+- **Error (`404 Not Found`):** If `donation_id` does not exist.
 
 ---
 
@@ -525,10 +571,10 @@ Any other transition (including repeated transitions to the same status, e.g. `a
 ---
 
 ### 4.12 Supporting Frontend Read Endpoints (MVP Convenience)
-To help Person 3 and Person 4 render dropdowns and manage pending requests without guesswork:
-- `GET /api/v1/stores` — Lists seeded/imported stores (`store_id`, `name`, `location`).
-- `GET /api/v1/charities` — Lists seeded charities (`charity_id`, `name`, `location`, `accepted_categories`).
-- `GET /api/v1/requests` — Lists donation requests (filterable by `donation_id`, `store_id`, `charity_id`, `status`) so retailers can inspect pending requests and charities can track their claims.
+To help Person 3 and Person 4 render dropdowns and manage pending requests cleanly:
+- **`GET /api/v1/stores`** — Lists seeded/imported stores (`search`, `limit`, `offset`), returning `{"total": N, "items": [{"store_id", "name", "location", "contact_email", "created_at"}]}`.
+- **`GET /api/v1/charities`** — Lists seeded charities (`category`, `search`, `limit`, `offset`), returning `{"total": N, "items": [{"charity_id", "name", "location", "accepted_categories", "contact_email", "created_at"}]}`.
+- **`GET /api/v1/requests`** — Lists donation requests (`donation_id`, `store_id`, `charity_id`, `status`, `limit`, `offset`), returning `{"total": N, "items": [...]}`.
 
 ---
 
@@ -537,36 +583,61 @@ To help Person 3 and Person 4 render dropdowns and manage pending requests witho
 Backend routes depend only on clean Python service interfaces (`Protocol` classes) so Person 2's ML modules can be developed independently and swapped in without changing routes, schemas, or database logic.
 
 ### 5.1 Forecasting Service Interface (`ForecastProvider`)
-- **Input passed by backend (`ForecastBatchInput`):**
-  ```json
-  {
-    "store_id": "STORE-001",
-    "product_id": "PROD-101",
-    "category": "Dairy",
-    "batch_id": "BATCH-2026-01",
-    "stock_quantity": 45,
-    "expiry_date": "2026-12-10",
-    "unit_price": 3.5,
-    "horizon_days": 3,
-    "sales_history": [
-      { "date": "2026-12-01", "units_sold": 8 },
-      { "date": "2026-12-02", "units_sold": 7 }
-    ]
-  }
+- **Python Interface Location:** `backend/app/services/forecast_provider.py`
+  ```python
+  class ForecastProvider(Protocol):
+      @property
+      def model_version(self) -> str: ...
+
+      def predict(self, batches: list[ForecastBatchInput]) -> list[ForecastPredictionOutput]: ...
   ```
-- **Output expected from Person 2 (`ForecastPredictionOutput`):**
+- **Input passed by backend (`list[ForecastBatchInput]`):**
   ```json
-  {
-    "store_id": "STORE-001",
-    "product_id": "PROD-101",
-    "batch_id": "BATCH-2026-01",
-    "predicted_surplus_qty": 18,
-    "confidence_score": 0.82,
-    "model_version": "ml-surplus-v1"
-  }
+  [
+    {
+      "store_id": "STORE-001",
+      "store_name": "FreshMart Central",
+      "store_location": "Downtown District",
+      "product_id": "PROD-101",
+      "product_name": "Greek Yogurt 500g",
+      "category": "Dairy",
+      "batch_id": "BATCH-2026-101A",
+      "stock_quantity": 45,
+      "expiry_date": "2026-12-09",
+      "days_until_expiry": 2,
+      "unit_price": 3.5,
+      "horizon_days": 3,
+      "sales_history": [
+        { "date": "2026-12-04", "units_sold": 9 },
+        { "date": "2026-12-05", "units_sold": 11 },
+        { "date": "2026-12-06", "units_sold": 8 }
+      ]
+    }
+  ]
   ```
-- **Constraints:** `0 <= predicted_surplus_qty <= stock_quantity`, `0.0 <= confidence_score <= 1.0`.
-- **Temporary MVP Fallback:** Simple average-daily-sales baseline (`MockForecastProvider`, `model_version = "baseline-mock-v1"`).
+- **Output expected from Person 2 (`list[ForecastPredictionOutput]`):**
+  ```json
+  [
+    {
+      "store_id": "STORE-001",
+      "product_id": "PROD-101",
+      "batch_id": "BATCH-2026-101A",
+      "predicted_surplus_qty": 18,
+      "confidence_score": 0.82,
+      "model_version": "ml-surplus-v1"
+    }
+  ]
+  ```
+- **Validation Constraints Enforced by Backend:**
+  - Every input batch must receive exactly one prediction matching `(store_id, product_id, batch_id)`.
+  - `0 <= predicted_surplus_qty <= stock_quantity`
+  - `0.0 <= confidence_score <= 1.0`
+  - `model_version` must be a non-empty string.
+- **How Person 2 Connects Their Model:**
+  1. Implement a class satisfying `ForecastProvider` (`model_version: str` and `predict(batches: list[ForecastBatchInput]) -> list[ForecastPredictionOutput]`).
+  2. Raise `ForecastProviderError` if inference fails.
+  3. Update `get_forecast_provider()` in `backend/app/services/forecast_provider.py` to return Person 2's provider instance (no changes to routes, schemas, or DB persistence needed).
+- **Temporary MVP Fallback:** Pure fixture-based mock (`MockForecastProvider`, `model_version = "mock-fixture-v1"`). Performs zero statistical or demand calculations.
 
 ### 5.2 Charity Matching Service Interface (`CharityMatcherProvider`)
 - **Input passed by backend (`MatchRequestInput`):**
@@ -579,7 +650,9 @@ Backend routes depend only on clean Python service interfaces (`Protocol` classe
       "product_id": "PROD-101",
       "category": "Dairy",
       "quantity_remaining": 15,
-      "expiry_date": "2026-12-10"
+      "expiry_date": "2026-12-10",
+      "days_until_expiry": 3,
+      "pickup_window": "2026-12-08 09:00-17:00"
     },
     "charities": [
       {
@@ -593,13 +666,16 @@ Backend routes depend only on clean Python service interfaces (`Protocol` classe
   ```
 - **Output expected from Person 2 (`CharityMatchOutput`):**
   ```json
-  [
-    {
-      "charity_id": "CHARITY-001",
-      "match_score": 0.91,
-      "match_reasons": ["Category accepted by charity", "Close pickup distance"]
-    }
-  ]
+  {
+    "model_version": "ml-matcher-v1",
+    "matches": [
+      {
+        "charity_id": "CHARITY-001",
+        "match_score": 0.91,
+        "match_reasons": ["Category accepted by charity", "Close pickup distance"]
+      }
+    ]
+  }
   ```
-- **Constraints:** `0.0 <= match_score <= 1.0`.
-- **Temporary MVP Fallback:** Lightweight category/location heuristic (`MockCharityMatcherProvider`).
+- **Constraints:** `0.0 <= match_score <= 1.0`, sorted descending by `match_score`.
+- **Temporary MVP Fallback:** Lightweight category/location/urgency heuristic (`MockCharityMatcherProvider`, `model_version = "heuristic-mock-v1"`).
