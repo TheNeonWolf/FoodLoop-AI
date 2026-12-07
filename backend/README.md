@@ -138,7 +138,20 @@ curl -X POST "http://localhost:8000/api/v1/inventory/import?import_type=auto" \
 
 ---
 
-## 3. Running Tests
+## 3. Forecasting Integration (Person 2 Interface)
+
+The backend forecasting routes (`POST /api/v1/forecasts/run` and `GET /api/v1/forecasts`) are decoupled from ML model logic via [`ForecastProvider`](app/services/forecast_provider.py).
+
+- **Default Mock:** `MockForecastProvider` (`model_version = "mock-fixture-v1"`) returns predetermined/configurable fixture predictions for backend integration testing and does **not** perform demand forecasting or statistical calculations.
+- **How Person 2 Connects the Real Model:**
+  1. Create an adapter implementing `ForecastProvider` (`model_version: str` and `predict(batches: list[ForecastBatchInput]) -> list[ForecastPredictionOutput]`).
+  2. Accept `list[ForecastBatchInput]` (raw inventory + chronological `sales_history` as documented in [`docs/API_CONTRACT.md`](../docs/API_CONTRACT.md)) and return one `ForecastPredictionOutput` per `(store_id, product_id, batch_id)`.
+  3. Raise `ForecastProviderError` on inference errors.
+  4. Return the real adapter from `get_forecast_provider()` in `backend/app/services/forecast_provider.py`. REST endpoints, validation, and PostgreSQL persistence require no changes.
+
+---
+
+## 4. Running Tests
 
 ### Default SQLite Unit Tests
 From `backend/`:

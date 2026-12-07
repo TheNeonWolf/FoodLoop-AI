@@ -256,8 +256,9 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 
 ### 4.5 Run Surplus Forecast (Person 2 Integration Endpoint)
 - **`POST /api/v1/forecasts/run`**
-- **Purpose:** Invokes the forecasting service interface (backed by Person 2's ML module or the temporary baseline implementation) to generate surplus predictions for active batches. **Does not auto-create donations.**
-- **Request Body:**
+- **Purpose:** Retrieves active/near-expiry inventory batches and chronological sales history from PostgreSQL, passes them to Person 2's `ForecastProvider` (or the fixture-based `MockForecastProvider` until Person 2's module is connected), validates outputs, and persists `ForecastResult` records with `status="pending_review"`. **Never auto-creates donations or modifies inventory quantities.**
+- **Headers (optional):** `X-Demo-User-Id` (retailer scoping; `403 DEMO_ACCESS_DENIED` on cross-store access)
+- **Request Body (optional JSON; defaults to all matching active batches):**
 ```json
 {
   "store_id": "STORE-001",
@@ -265,11 +266,10 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   "product_ids": ["PROD-101"]
 }
 ```
-*(All fields optional; omitting `store_id` or `product_ids` forecasts across all matching active batches.)*
 - **Response (`200 OK`):**
 ```json
 {
-  "model_version": "baseline-mock-v1",
+  "model_version": "mock-fixture-v1",
   "generated_count": 1,
   "note": "Forecasts are advisory surplus predictions only and do not create donations or assess food safety.",
   "forecasts": [
@@ -278,24 +278,29 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
       "store_id": "STORE-001",
       "product_id": "PROD-101",
       "product_name": "Greek Yogurt 500g",
-      "batch_id": "BATCH-2026-01",
+      "batch_id": "BATCH-2026-101A",
       "stock_quantity": 45,
-      "expiry_date": "2026-12-10",
+      "expiry_date": "2026-12-09",
       "predicted_surplus_qty": 18,
       "confidence_score": 0.82,
       "forecast_horizon_days": 3,
-      "model_version": "baseline-mock-v1",
+      "model_version": "mock-fixture-v1",
       "status": "pending_review",
       "generated_at": "2026-12-07T02:55:00Z"
     }
   ]
 }
 ```
+- **Error Responses:**
+  - `404 STORE_NOT_FOUND` — if `store_id` does not exist.
+  - `502 FORECAST_PROVIDER_ERROR` — if `ForecastProvider.predict(...)` raises an error.
+  - `502 INVALID_FORECAST_OUTPUT` — if provider returns out-of-range quantities (`predicted_surplus_qty > stock_quantity` or `< 0`), invalid `confidence_score`, unknown/duplicate batch keys, or missing predictions.
 
 ---
 
 ### 4.6 Retrieve Forecast Results
 - **`GET /api/v1/forecasts`**
+- **Headers (optional):** `X-Demo-User-Id` (retailer store scoping)
 - **Query Parameters (all optional):**
   - `store_id` (string)
   - `product_id` (string)
@@ -313,13 +318,13 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
       "store_id": "STORE-001",
       "product_id": "PROD-101",
       "product_name": "Greek Yogurt 500g",
-      "batch_id": "BATCH-2026-01",
+      "batch_id": "BATCH-2026-101A",
       "stock_quantity": 45,
-      "expiry_date": "2026-12-10",
+      "expiry_date": "2026-12-09",
       "predicted_surplus_qty": 18,
       "confidence_score": 0.82,
       "forecast_horizon_days": 3,
-      "model_version": "baseline-mock-v1",
+      "model_version": "mock-fixture-v1",
       "status": "pending_review",
       "generated_at": "2026-12-07T02:55:00Z"
     }
@@ -578,36 +583,61 @@ To help Person 3 and Person 4 render dropdowns and manage pending requests clean
 Backend routes depend only on clean Python service interfaces (`Protocol` classes) so Person 2's ML modules can be developed independently and swapped in without changing routes, schemas, or database logic.
 
 ### 5.1 Forecasting Service Interface (`ForecastProvider`)
-- **Input passed by backend (`ForecastBatchInput`):**
-  ```json
-  {
-    "store_id": "STORE-001",
-    "product_id": "PROD-101",
-    "category": "Dairy",
-    "batch_id": "BATCH-2026-01",
-    "stock_quantity": 45,
-    "expiry_date": "2026-12-10",
-    "unit_price": 3.5,
-    "horizon_days": 3,
-    "sales_history": [
-      { "date": "2026-12-01", "units_sold": 8 },
-      { "date": "2026-12-02", "units_sold": 7 }
-    ]
-  }
+- **Python Interface Location:** `backend/app/services/forecast_provider.py`
+  ```python
+  class ForecastProvider(Protocol):
+      @property
+      def model_version(self) -> str: ...
+
+      def predict(self, batches: list[ForecastBatchInput]) -> list[ForecastPredictionOutput]: ...
   ```
-- **Output expected from Person 2 (`ForecastPredictionOutput`):**
+- **Input passed by backend (`list[ForecastBatchInput]`):**
   ```json
-  {
-    "store_id": "STORE-001",
-    "product_id": "PROD-101",
-    "batch_id": "BATCH-2026-01",
-    "predicted_surplus_qty": 18,
-    "confidence_score": 0.82,
-    "model_version": "ml-surplus-v1"
-  }
+  [
+    {
+      "store_id": "STORE-001",
+      "store_name": "FreshMart Central",
+      "store_location": "Downtown District",
+      "product_id": "PROD-101",
+      "product_name": "Greek Yogurt 500g",
+      "category": "Dairy",
+      "batch_id": "BATCH-2026-101A",
+      "stock_quantity": 45,
+      "expiry_date": "2026-12-09",
+      "days_until_expiry": 2,
+      "unit_price": 3.5,
+      "horizon_days": 3,
+      "sales_history": [
+        { "date": "2026-12-04", "units_sold": 9 },
+        { "date": "2026-12-05", "units_sold": 11 },
+        { "date": "2026-12-06", "units_sold": 8 }
+      ]
+    }
+  ]
   ```
-- **Constraints:** `0 <= predicted_surplus_qty <= stock_quantity`, `0.0 <= confidence_score <= 1.0`.
-- **Temporary MVP Fallback:** Simple average-daily-sales baseline (`MockForecastProvider`, `model_version = "baseline-mock-v1"`).
+- **Output expected from Person 2 (`list[ForecastPredictionOutput]`):**
+  ```json
+  [
+    {
+      "store_id": "STORE-001",
+      "product_id": "PROD-101",
+      "batch_id": "BATCH-2026-101A",
+      "predicted_surplus_qty": 18,
+      "confidence_score": 0.82,
+      "model_version": "ml-surplus-v1"
+    }
+  ]
+  ```
+- **Validation Constraints Enforced by Backend:**
+  - Every input batch must receive exactly one prediction matching `(store_id, product_id, batch_id)`.
+  - `0 <= predicted_surplus_qty <= stock_quantity`
+  - `0.0 <= confidence_score <= 1.0`
+  - `model_version` must be a non-empty string.
+- **How Person 2 Connects Their Model:**
+  1. Implement a class satisfying `ForecastProvider` (`model_version: str` and `predict(batches: list[ForecastBatchInput]) -> list[ForecastPredictionOutput]`).
+  2. Raise `ForecastProviderError` if inference fails.
+  3. Update `get_forecast_provider()` in `backend/app/services/forecast_provider.py` to return Person 2's provider instance (no changes to routes, schemas, or DB persistence needed).
+- **Temporary MVP Fallback:** Pure fixture-based mock (`MockForecastProvider`, `model_version = "mock-fixture-v1"`). Performs zero statistical or demand calculations.
 
 ### 5.2 Charity Matching Service Interface (`CharityMatcherProvider`)
 - **Input passed by backend (`MatchRequestInput`):**

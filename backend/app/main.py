@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes.directory import router as directory_router
+from app.api.routes.forecasts import router as forecasts_router
 from app.api.routes.health import router as health_router
 from app.api.routes.inventory import router as inventory_router
 from app.core.config import get_settings
@@ -55,6 +56,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(inventory_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(forecasts_router, prefix=settings.API_V1_PREFIX)
     app.include_router(directory_router, prefix=settings.API_V1_PREFIX)
     return app
 
