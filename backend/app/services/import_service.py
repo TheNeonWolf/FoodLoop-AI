@@ -18,6 +18,7 @@ from app.schemas.inventory import (
     InventoryImportResponse,
     SheetImportSummary,
 )
+from app.services.inventory_service import compute_batch_status
 from app.utils.parsers import (
     ParsedInventoryRow,
     ParsedSalesRow,
@@ -30,15 +31,6 @@ TKey = TypeVar("TKey")
 
 class ImportPersistenceError(Exception):
     """Raised when an unexpected database failure occurs during import persistence."""
-
-
-def _compute_batch_status(expiry_date: date, today: date, near_expiry_days: int) -> str:
-    days_remaining = (expiry_date - today).days
-    if days_remaining < 0:
-        return "expired"
-    if days_remaining <= near_expiry_days:
-        return "near_expiry"
-    return "active"
 
 
 def _get_or_create_store(db: Session, store_cache: dict[str, Store], store_code: str) -> Store:
@@ -171,7 +163,7 @@ def import_inventory_file(
         for row in inv_rows:
             store = _get_or_create_store(db, store_cache, row.store_code)
             product = _upsert_product(db, product_cache, row)
-            status = _compute_batch_status(
+            status = compute_batch_status(
                 row.expiry_date, today=today, near_expiry_days=settings.NEAR_EXPIRY_THRESHOLD_DAYS
             )
 

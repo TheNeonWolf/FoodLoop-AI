@@ -188,11 +188,13 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 
 ### 4.3 List Inventory
 - **`GET /api/v1/inventory`**
+- **Store Scoping (Demo Access Control):**
+  - If `X-Demo-User-Id` header references a `retailer` demo user (e.g., `USER-RET-001`), queries are strictly scoped to that retailer's `store_id`; requesting a different `store_id` returns `403 Forbidden` (`DEMO_ACCESS_DENIED`).
 - **Query Parameters (all optional):**
   - `store_id` (string, e.g., `STORE-001`)
   - `category` (string, e.g., `Dairy`)
-  - `expiring_within_days` (integer >= 0, e.g., `3`)
-  - `search` (string, matches `product_id` or `product_name`)
+  - `expiring_within_days` (integer >= 0, e.g., `3` — matches batches expiring between today and `today + expiring_within_days`)
+  - `search` (string, case-insensitive match on `product_id` or `product_name`)
   - `limit` (integer, default `50`, max `200`)
   - `offset` (integer, default `0`)
 - **Response (`200 OK`):**
@@ -224,7 +226,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 ### 4.4 Retrieve Product Details
 - **`GET /api/v1/inventory/{product_id}`**
 - **Path Parameter:** `product_id` (the business `product_code`, e.g., `PROD-101`)
-- **Query Parameter (optional):** `store_id` (filter batches to a specific store)
+- **Query Parameter (optional):** `store_id` (filter batches to a specific store; also respects `X-Demo-User-Id` retailer store scoping)
 - **Response (`200 OK`):**
 ```json
 {
@@ -247,7 +249,8 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   ]
 }
 ```
-- **Error (`404 Not Found`):** If `product_id` does not exist.
+- **Error (`404 Not Found`):** If `product_id` does not exist (or has zero batches in the scoped `store_id` when store scoping is active).
+- **Error (`403 Forbidden`):** If a `retailer` demo user attempts to query a different `store_id`.
 
 ---
 
@@ -343,9 +346,10 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 ```
 - **Validation & Transaction Rules:**
   - `quantity_listed` must be `> 0`.
-  - If `batch_id` is supplied, validates that `(store_id, product_id, batch_id)` exists and `quantity_listed <= batch.stock_quantity` (else `409 Conflict`).
+  - If `batch_id` is supplied, validates that `(store_id, product_id, batch_id)` exists, `unit_price` and `expiry_date` default from the batch, and total `quantity_listed` across non-cancelled donations for that batch does not exceed `batch.stock_quantity` (else `409 Conflict`).
+  - If `batch_id` is omitted, `expiry_date` (`YYYY-MM-DD`) is required in the request body and `unit_price` defaults to `product.default_unit_price` if omitted.
   - Initializes `quantity_remaining = quantity_listed`, `quantity_reserved = 0`, `quantity_collected = 0`, `status = "available"`.
-  - If `forecast_id` is provided, updates that forecast's status to `"approved"`.
+  - If `forecast_id` is provided, verifies the forecast exists, matches `(store_id, product_id)`, and is not already `approved` (else `409 Conflict`), then marks it `"approved"`.
 - **Response (`201 Created`):**
 ```json
 {
@@ -373,13 +377,13 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 
 ### 4.8 View Available Donations (Charity Marketplace)
 - **`GET /api/v1/donations`**
+- **Purpose:** Retrieve and filter donation listings (separate from AI charity matching, which is exposed at `GET /api/v1/matches`).
 - **Query Parameters (all optional):**
   - `store_id` (string)
   - `category` (string)
   - `status` (`available` | `partially_claimed` | `claimed` | `completed` | `cancelled`)
   - `only_available` (boolean, default `true` — returns listings where `quantity_remaining > 0` and status in `["available", "partially_claimed"]`)
   - `expiring_before` (date `YYYY-MM-DD`)
-  - `charity_id` (string, optional — when provided, calls Person 2's matching interface to attach `match_score` and `match_reasons` for that charity)
   - `limit` (integer, default `50`, max `200`)
   - `offset` (integer, default `0`)
 - **Response (`200 OK`):**
@@ -404,14 +408,42 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
       "expiry_date": "2026-12-10",
       "pickup_window": "2026-12-08 09:00-17:00",
       "status": "partially_claimed",
-      "match_score": 0.91,
-      "match_reasons": ["Category accepted by charity", "Close pickup distance"],
       "created_at": "2026-12-07T03:00:00Z"
     }
   ]
 }
 ```
-*(When `charity_id` is omitted, `match_score` is `null` and `match_reasons` is `[]`.)*
+
+---
+
+### 4.8b Retrieve Charity Matching Recommendations (Person 2 Integration Endpoint)
+- **`GET /api/v1/matches`**
+- **Purpose:** Calls `CharityMatcherProvider` to return ranked charity recommendations for a specific donation listing.
+- **Query Parameters:**
+  - `donation_id` (required integer — target donation listing ID)
+  - `limit` (optional integer, default `20`, max `100`)
+- **Response (`200 OK`):**
+```json
+{
+  "donation_id": 4,
+  "model_version": "heuristic-mock-v1",
+  "matches": [
+    {
+      "charity_id": "CHARITY-001",
+      "charity_name": "City Harvest Kitchen",
+      "location": "Downtown District",
+      "accepted_categories": ["Dairy", "Produce", "Bakery", "Prepared Meals"],
+      "match_score": 0.91,
+      "match_reasons": [
+        "Category 'Dairy' accepted by charity",
+        "Same pickup district (Downtown District)",
+        "High expiry urgency"
+      ]
+    }
+  ]
+}
+```
+- **Error (`404 Not Found`):** If `donation_id` does not exist.
 
 ---
 
@@ -534,10 +566,10 @@ Any other transition (including repeated transitions to the same status, e.g. `a
 ---
 
 ### 4.12 Supporting Frontend Read Endpoints (MVP Convenience)
-To help Person 3 and Person 4 render dropdowns and manage pending requests without guesswork:
-- `GET /api/v1/stores` — Lists seeded/imported stores (`store_id`, `name`, `location`).
-- `GET /api/v1/charities` — Lists seeded charities (`charity_id`, `name`, `location`, `accepted_categories`).
-- `GET /api/v1/requests` — Lists donation requests (filterable by `donation_id`, `store_id`, `charity_id`, `status`) so retailers can inspect pending requests and charities can track their claims.
+To help Person 3 and Person 4 render dropdowns and manage pending requests cleanly:
+- **`GET /api/v1/stores`** — Lists seeded/imported stores (`search`, `limit`, `offset`), returning `{"total": N, "items": [{"store_id", "name", "location", "contact_email", "created_at"}]}`.
+- **`GET /api/v1/charities`** — Lists seeded charities (`category`, `search`, `limit`, `offset`), returning `{"total": N, "items": [{"charity_id", "name", "location", "accepted_categories", "contact_email", "created_at"}]}`.
+- **`GET /api/v1/requests`** — Lists donation requests (`donation_id`, `store_id`, `charity_id`, `status`, `limit`, `offset`), returning `{"total": N, "items": [...]}`.
 
 ---
 
@@ -588,7 +620,9 @@ Backend routes depend only on clean Python service interfaces (`Protocol` classe
       "product_id": "PROD-101",
       "category": "Dairy",
       "quantity_remaining": 15,
-      "expiry_date": "2026-12-10"
+      "expiry_date": "2026-12-10",
+      "days_until_expiry": 3,
+      "pickup_window": "2026-12-08 09:00-17:00"
     },
     "charities": [
       {
@@ -602,13 +636,16 @@ Backend routes depend only on clean Python service interfaces (`Protocol` classe
   ```
 - **Output expected from Person 2 (`CharityMatchOutput`):**
   ```json
-  [
-    {
-      "charity_id": "CHARITY-001",
-      "match_score": 0.91,
-      "match_reasons": ["Category accepted by charity", "Close pickup distance"]
-    }
-  ]
+  {
+    "model_version": "ml-matcher-v1",
+    "matches": [
+      {
+        "charity_id": "CHARITY-001",
+        "match_score": 0.91,
+        "match_reasons": ["Category accepted by charity", "Close pickup distance"]
+      }
+    ]
+  }
   ```
-- **Constraints:** `0.0 <= match_score <= 1.0`.
-- **Temporary MVP Fallback:** Lightweight category/location heuristic (`MockCharityMatcherProvider`).
+- **Constraints:** `0.0 <= match_score <= 1.0`, sorted descending by `match_score`.
+- **Temporary MVP Fallback:** Lightweight category/location/urgency heuristic (`MockCharityMatcherProvider`, `model_version = "heuristic-mock-v1"`).
