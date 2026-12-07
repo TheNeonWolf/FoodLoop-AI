@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: foodloop-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-foodloop_ai}
+      POSTGRES_USER: ${POSTGRES_USER:-foodloop}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-foodloop_dev_password}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - foodloop_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-foodloop} -d ${POSTGRES_DB:-foodloop_ai}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  foodloop_postgres_data:
