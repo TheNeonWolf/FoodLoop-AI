@@ -26,6 +26,7 @@ class Settings(BaseSettings):
         "http://localhost:5173",
     ]
     NEAR_EXPIRY_THRESHOLD_DAYS: int = 3
+    MAX_UPLOAD_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB
 
     model_config = SettingsConfigDict(
         env_file=(str(REPO_ROOT / ".env"), ".env"),

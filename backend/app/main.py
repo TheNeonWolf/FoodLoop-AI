@@ -2,11 +2,16 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
+from app.api.routes.directory import router as directory_router
+from app.api.routes.forecasts import router as forecasts_router
 from app.api.routes.health import router as health_router
+from app.api.routes.inventory import router as inventory_router
 from app.core.config import get_settings
+from app.core.exceptions import DomainError
 from app.database.connection import init_db
 
 
@@ -38,7 +43,21 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.exception_handler(DomainError)
+    async def domain_error_handler(_: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "detail": exc.message,
+                "error_code": exc.error_code,
+                "errors": exc.errors,
+            },
+        )
+
     app.include_router(health_router)
+    app.include_router(inventory_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(forecasts_router, prefix=settings.API_V1_PREFIX)
+    app.include_router(directory_router, prefix=settings.API_V1_PREFIX)
     return app
 
 
