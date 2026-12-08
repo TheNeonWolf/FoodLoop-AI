@@ -428,32 +428,37 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 
 ### 4.8b Retrieve Charity Matching Recommendations (Person 2 Integration Endpoint)
 - **`GET /api/v1/matches`**
-- **Purpose:** Calls `CharityMatcherProvider` to return ranked charity recommendations for a specific donation listing.
+- **Purpose:** Calls `CharityMatcherProvider` to return ranked charity recommendations for a specific donation listing. **Advisory only — never creates `DonationRequest` rows, never reserves stock, and never modifies inventory.**
+- **Headers (optional):** `X-Demo-User-Id`
+  - `retailer`: must own the donation's store (`403 DEMO_ACCESS_DENIED` otherwise).
+  - `charity`: returns recommendations scoped to that charity's `charity_id`.
 - **Query Parameters:**
-  - `donation_id` (required integer — target donation listing ID)
+  - `donation_id` (required integer `> 0` — target donation listing ID)
   - `limit` (optional integer, default `20`, max `100`)
 - **Response (`200 OK`):**
 ```json
 {
   "donation_id": 4,
-  "model_version": "heuristic-mock-v1",
+  "model_version": "mock-fixture-v1",
+  "is_mock": true,
+  "note": "Recommendations are advisory only and do not reserve stock or create donation requests.",
   "matches": [
     {
       "charity_id": "CHARITY-001",
       "charity_name": "City Harvest Kitchen",
       "location": "Downtown District",
       "accepted_categories": ["Dairy", "Produce", "Bakery", "Prepared Meals"],
-      "match_score": 0.91,
-      "match_reasons": [
-        "Category 'Dairy' accepted by charity",
-        "Same pickup district (Downtown District)",
-        "High expiry urgency"
-      ]
+      "match_score": 0.9,
+      "match_reasons": ["Static mock fixture recommendation for CHARITY-001"]
     }
   ]
 }
 ```
-- **Error (`404 Not Found`):** If `donation_id` does not exist.
+- **Error Responses:**
+  - `403 DEMO_ACCESS_DENIED` — retailer queries another store's donation.
+  - `404 DONATION_NOT_FOUND` — `donation_id` does not exist.
+  - `409 DONATION_NOT_AVAILABLE` — donation is `claimed`, `completed`, or `cancelled`.
+  - `502 MATCHING_PROVIDER_ERROR` / `INVALID_MATCH_OUTPUT` — provider failure or invalid recommendation schema/bounds.
 
 ---
 
@@ -556,21 +561,30 @@ Any other transition (including repeated transitions to the same status, e.g. `a
 
 ### 4.11 Retrieve Impact Statistics
 - **`GET /api/v1/impact`**
-- **Purpose:** Aggregates impact strictly from `collection_records` (**only** successfully collected quantities are counted; `pending`, `approved`, or `cancelled` requests are excluded).
+- **Purpose:** Aggregates impact strictly from `collection_records` (**only** successfully collected quantities are counted; `pending`, `approved`, `rejected`, `cancelled` requests, cancelled donations, uncollected quantities, and forecast predictions are excluded).
+- **Headers (optional):** `X-Demo-User-Id` (`retailer` scoped to own store; `charity` scoped to own charity; `403 DEMO_ACCESS_DENIED` on cross-actor queries).
 - **Query Parameters (optional):**
   - `store_id` (string)
   - `charity_id` (string)
 - **Response (`200 OK`):**
 ```json
 {
-  "total_completed_collections": 3,
-  "total_units_rescued": 42,
-  "estimated_value_saved": 168.5,
+  "total_completed_collections": 2,
+  "total_units_rescued": 14,
+  "estimated_value_saved": 54.0,
   "active_stores_contributing": 2,
   "active_charities_served": 2,
   "by_category": [
-    { "category": "Dairy", "units_rescued": 24, "estimated_value_saved": 84.0 },
-    { "category": "Bakery", "units_rescued": 18, "estimated_value_saved": 84.5 }
+    { "category": "Bakery", "units_rescued": 10, "estimated_value_saved": 40.0 },
+    { "category": "Dairy", "units_rescued": 4, "estimated_value_saved": 14.0 }
+  ],
+  "by_store": [
+    { "store_id": "STORE-002", "store_name": "GreenGrocer North", "completed_collections": 1, "units_rescued": 10, "estimated_value_saved": 40.0 },
+    { "store_id": "STORE-001", "store_name": "FreshMart Central", "completed_collections": 1, "units_rescued": 4, "estimated_value_saved": 14.0 }
+  ],
+  "by_charity": [
+    { "charity_id": "CHARITY-001", "charity_name": "City Harvest Kitchen", "completed_collections": 1, "units_rescued": 10, "estimated_value_saved": 40.0 },
+    { "charity_id": "CHARITY-002", "charity_name": "Neighborhood Food Bridge", "completed_collections": 1, "units_rescued": 4, "estimated_value_saved": 14.0 }
   ]
 }
 ```
@@ -647,14 +661,27 @@ Backend routes depend only on clean Python service interfaces (`Protocol` classe
 - **Temporary MVP Fallback:** Pure fixture-based mock (`MockForecastProvider`, `model_version = "mock-fixture-v1"`). Performs zero statistical or demand calculations.
 
 ### 5.2 Charity Matching Service Interface (`CharityMatcherProvider`)
+- **Python Interface Location:** `backend/app/services/matching_provider.py`
+  ```python
+  class CharityMatcherProvider(Protocol):
+      @property
+      def model_version(self) -> str: ...
+
+      @property
+      def is_mock(self) -> bool: ...
+
+      def match(self, request: MatchRequestInput) -> CharityMatchOutput: ...
+  ```
 - **Input passed by backend (`MatchRequestInput`):**
   ```json
   {
     "donation": {
       "donation_id": 4,
       "store_id": "STORE-001",
+      "store_name": "FreshMart Central",
       "store_location": "Downtown District",
       "product_id": "PROD-101",
+      "product_name": "Greek Yogurt 500g",
       "category": "Dairy",
       "quantity_remaining": 15,
       "expiry_date": "2026-12-10",
@@ -684,5 +711,12 @@ Backend routes depend only on clean Python service interfaces (`Protocol` classe
     ]
   }
   ```
-- **Constraints:** `0.0 <= match_score <= 1.0`, sorted descending by `match_score`.
-- **Temporary MVP Fallback:** Lightweight category/location/urgency heuristic (`MockCharityMatcherProvider`, `model_version = "heuristic-mock-v1"`).
+- **Validation Constraints Enforced by Backend:**
+  - `0.0 <= match_score <= 1.0`
+  - Every `charity_id` must match an input charity with no duplicates.
+  - `model_version` must be a non-empty string.
+- **How Person 2 Connects Their Matcher:**
+  1. Implement a class satisfying `CharityMatcherProvider` (`model_version: str`, `is_mock: bool = False`, and `match(request: MatchRequestInput) -> CharityMatchOutput`).
+  2. Raise `MatchingProviderError` on matching/inference failures.
+  3. Update `get_charity_matcher_provider()` in `backend/app/services/matching_provider.py` to return Person 2's adapter (no route or DB changes required).
+- **Temporary MVP Fallback:** Pure fixture-based mock (`MockCharityMatcherProvider`, `model_version = "mock-fixture-v1"`, `is_mock = True`). Performs zero distance, suitability, or allocation calculations.
