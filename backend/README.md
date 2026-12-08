@@ -1,6 +1,6 @@
 # FoodLoop AI — Backend Service
 
-FastAPI + PostgreSQL 16 backend for FoodLoop AI (Person 1).
+FastAPI + PostgreSQL 16 backend for FoodLoop AI.
 
 > **Hackathon MVP Notice:** This backend uses lightweight, demo-level access control via seeded demo IDs (`store_id`, `charity_id`, `user_id`) and the optional `X-Demo-User-Id` header. It is **not** production authentication or security.
 
