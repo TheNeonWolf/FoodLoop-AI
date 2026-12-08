@@ -112,6 +112,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 - **Inventory Batches (`store_id + product_id + batch_id`):**
   - **Within the same uploaded file:** If the same `(store_id, product_id, batch_id)` appears more than once in the same upload, the duplicate row(s) are **rejected** with a row-level `DUPLICATE_IN_FILE` error so ambiguous quantities in a single upload are never silently overwritten.
   - **Against existing database records (UPSERT):** If `(store_id, product_id, batch_id)` already exists in PostgreSQL, the backend **updates** `stock_quantity`, `expiry_date`, and `unit_price` (and product metadata if changed) rather than inserting a duplicate row, and counts the row under `updated_rows`.
+  - **Interaction with Active Donation Commitments:** `inventory_batches.stock_quantity` is the physical on-hand stock. If an existing batch already has active donation commitments (`committed = SUM(quantity_reserved + quantity_remaining)` across `available`, `partially_claimed`, and `claimed` donations for that batch), a re-import attempting to set `stock_quantity < committed` is **rejected** with row-level `STOCK_BELOW_COMMITTED` so reserved or listed charity stock cannot be silently invalidated.
 - **Sales History (`date + store_id + product_id` — daily aggregate):**
   - **Within the same uploaded file:** Duplicate `(date, store_id, product_id)` rows in the same upload are **rejected** with a row-level `DUPLICATE_IN_FILE` error (multiple rows for the same store/product/date inside one file are treated as ambiguous rather than summed automatically).
   - **Against existing database records (UPSERT):** If `(sale_date, store_id, product_id)` already exists in PostgreSQL, the backend **updates** `units_sold` with the newly uploaded daily aggregate instead of creating a duplicate record, and counts the row under `updated_rows`.
@@ -337,6 +338,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 ### 4.7 Create Donation Listing (Retailer Approval)
 - **`POST /api/v1/donations`**
 - **Purpose:** Retailer explicitly approves and publishes a donation listing (optionally linked to a `forecast_id`, which marks that forecast `approved`).
+- **Headers (optional):** `X-Demo-User-Id` — if provided, must be a `retailer` assigned to `store_id` (or `admin`); charities and cross-store retailers receive `403 DEMO_ACCESS_DENIED`.
 - **Request Body:**
 ```json
 {
@@ -349,12 +351,14 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   "approved_by_user_id": "USER-RET-001"
 }
 ```
-- **Validation & Transaction Rules:**
-  - `quantity_listed` must be `> 0`.
-  - If `batch_id` is supplied, validates that `(store_id, product_id, batch_id)` exists, `unit_price` and `expiry_date` default from the batch, and total `quantity_listed` across non-cancelled donations for that batch does not exceed `batch.stock_quantity` (else `409 Conflict`).
-  - If `batch_id` is omitted, `expiry_date` (`YYYY-MM-DD`) is required in the request body and `unit_price` defaults to `product.default_unit_price` if omitted.
-  - Initializes `quantity_remaining = quantity_listed`, `quantity_reserved = 0`, `quantity_collected = 0`, `status = "available"`.
-  - If `forecast_id` is provided, verifies the forecast exists, matches `(store_id, product_id)`, and is not already `approved` (else `409 Conflict`), then marks it `"approved"`.
+- **Validation & Transaction Rules (Single Source of Truth for Available Inventory):**
+  - `quantity_listed` must be `> 0`, and `pickup_window` must be non-empty.
+  - Inside a database transaction (`SELECT ... FOR UPDATE` on the target `inventory_batches` row):
+    - If `batch_id` is supplied, validates that `(store_id, product_id, batch_id)` exists (`404 BATCH_NOT_FOUND`), `unit_price` and `expiry_date` default from the batch, and `expiry_date >= today` (`409 EXPIRED_BATCH`).
+    - Computes `committed = SUM(quantity_reserved + quantity_remaining)` across active (`available`, `partially_claimed`, `claimed`) donations for that batch, and requires `quantity_listed <= (batch.stock_quantity - committed)` (else `409 INSUFFICIENT_INVENTORY`). When requests are collected, `batch.stock_quantity` is decremented by `collected_quantity` so collected food can never be listed again.
+    - If `batch_id` is omitted, `expiry_date` (`YYYY-MM-DD`, `>= today`) is required in the request body and `unit_price` defaults to `product.default_unit_price` if omitted.
+    - Initializes `quantity_remaining = quantity_listed`, `quantity_reserved = 0`, `quantity_collected = 0`, `status = "available"`.
+    - If `forecast_id` is provided, locks and verifies the forecast exists, matches `(store_id, product_id)` (and `batch_id` if present), and is not already `approved` (else `409 DUPLICATE_DONATION`), then marks it `"approved"`.
 - **Response (`201 Created`):**
 ```json
 {
@@ -383,6 +387,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 ### 4.8 View Available Donations (Charity Marketplace)
 - **`GET /api/v1/donations`**
 - **Purpose:** Retrieve and filter donation listings (separate from AI charity matching, which is exposed at `GET /api/v1/matches`).
+- **Headers (optional):** `X-Demo-User-Id` — if a `retailer` user is passed, listings are scoped to their store (`403 DEMO_ACCESS_DENIED` on mismatched `store_id`); charities and admins can browse across all stores.
 - **Query Parameters (all optional):**
   - `store_id` (string)
   - `category` (string)
@@ -464,9 +469,11 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 }
 ```
 - **Validation Rules:**
+  - **Headers (optional):** `X-Demo-User-Id` — if provided, must be a `charity` assigned to `charity_id` (or `admin`); retailers and mismatched charities receive `403 DEMO_ACCESS_DENIED`.
   - Donation must exist and be in `available` or `partially_claimed` status (`409 Conflict` otherwise).
   - `requested_quantity` must be `> 0` and `<= donation.quantity_remaining` (`409 Conflict` if exceeds remaining quantity).
-  - Creates request in `pending` status (does **not** reserve stock until approved). Optionally computes `match_score` via Person 2's matching service.
+  - Prevents duplicate active (`pending` or `approved`) requests from the same `charity_id` for the same `donation_id` (`409 DUPLICATE_ACTIVE_REQUEST`).
+  - Creates request in `pending` status (does **not** reserve stock until approved). `match_score` remains `null` unless populated separately.
 - **Response (`201 Created`):**
 ```json
 {
@@ -503,12 +510,12 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 
 | Current Status | Target Status | Quantity Mutation on Parent `Donation` | Side Effects |
 |---|---|---|---|
-| `pending` | `approved` | Requires `quantity_remaining >= requested_quantity` (else `409 Conflict`).<br>`quantity_reserved += requested_quantity`<br>`quantity_remaining -= requested_quantity` | Reserves stock; recomputes donation `status` |
+| `pending` | `approved` | Requires `expiry_date >= today` (else `409 EXPIRED_DONATION`) and `quantity_remaining >= requested_quantity` (else `409 INSUFFICIENT_QUANTITY`).<br>`quantity_reserved += requested_quantity`<br>`quantity_remaining -= requested_quantity` | Reserves stock; recomputes donation `status` |
 | `pending` | `rejected` | None | — |
 | `pending` | `cancelled` | None | — |
 | `approved` | `rejected` | `quantity_reserved -= requested_quantity`<br>`quantity_remaining += requested_quantity` | Releases reservation; recomputes donation `status` |
 | `approved` | `cancelled` | `quantity_reserved -= requested_quantity`<br>`quantity_remaining += requested_quantity` | Releases reservation; recomputes donation `status` |
-| `approved` | `collected` | `collected = collected_quantity ?? requested_quantity` (must satisfy `0 < collected <= requested_quantity`).<br>`quantity_reserved -= requested_quantity`<br>`quantity_collected += collected`<br>`quantity_remaining += (requested_quantity - collected)` | Creates one `CollectionRecord` (enforced unique per request); releases any uncollected portion back to `quantity_remaining`; recomputes donation `status` |
+| `approved` | `collected` | Requires `expiry_date >= today` (else `409 EXPIRED_DONATION`) and `collected = collected_quantity ?? requested_quantity` (`0 < collected <= requested_quantity`).<br>`quantity_reserved -= requested_quantity`<br>`quantity_collected += collected`<br>`quantity_remaining += (requested_quantity - collected)` | Creates one `CollectionRecord` (enforced unique per request); decrements `inventory_batches.stock_quantity` by `collected` (locks `Donation -> DonationRequest -> InventoryBatch`); releases uncollected portion to `quantity_remaining`; recomputes donation `status` |
 
 Any other transition (including repeated transitions to the same status, e.g. `approved -> approved`, or transitions out of terminal states `rejected`, `cancelled`, `collected`) returns `409 Conflict` (`error_code: "INVALID_STATUS_TRANSITION"`).
 

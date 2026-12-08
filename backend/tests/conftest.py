@@ -47,13 +47,11 @@ def pg_engine():
         conn.execute(text(f"CREATE SCHEMA {POSTGRES_TEST_SCHEMA}"))
     bootstrap_engine.dispose()
 
-    engine = create_engine(pg_url, pool_pre_ping=True)
-
-    @event.listens_for(engine, "connect")
-    def _set_search_path(dbapi_connection, _connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute(f"SET search_path TO {POSTGRES_TEST_SCHEMA}")
-        cursor.close()
+    engine = create_engine(
+        pg_url,
+        pool_pre_ping=True,
+        connect_args={"options": f"-csearch_path={POSTGRES_TEST_SCHEMA}"},
+    )
 
     Base.metadata.create_all(bind=engine)
     try:

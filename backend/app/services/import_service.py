@@ -18,7 +18,7 @@ from app.schemas.inventory import (
     InventoryImportResponse,
     SheetImportSummary,
 )
-from app.services.inventory_service import compute_batch_status
+from app.services.inventory_service import compute_batch_status, get_batch_committed_quantity
 from app.utils.parsers import (
     ParsedInventoryRow,
     ParsedSalesRow,
@@ -155,6 +155,7 @@ def import_inventory_file(
 
     inv_imported = 0
     inv_updated = 0
+    inv_commitment_rejected = 0
     sales_imported = 0
     sales_updated = 0
     sales_unknown_product_rejected = 0
@@ -188,10 +189,32 @@ def import_inventory_file(
                 )
                 inv_imported += 1
             else:
+                committed = get_batch_committed_quantity(db, existing_batch.id)
+                if row.stock_quantity < committed:
+                    inv_commitment_rejected += 1
+                    errors.append(
+                        ImportRowError(
+                            sheet="inventory",
+                            row_number=row.row_number,
+                            field="stock_quantity",
+                            error_code="STOCK_BELOW_COMMITTED",
+                            message=(
+                                f"Uploaded stock_quantity ({row.stock_quantity}) is below "
+                                f"active donation commitments ({committed})"
+                            ),
+                            raw_value=str(row.stock_quantity),
+                        )
+                    )
+                    continue
                 existing_batch.stock_quantity = row.stock_quantity
                 existing_batch.expiry_date = row.expiry_date
                 existing_batch.unit_price = row.unit_price
-                existing_batch.status = status
+                existing_batch.status = compute_batch_status(
+                    row.expiry_date,
+                    today=today,
+                    near_expiry_days=settings.NEAR_EXPIRY_THRESHOLD_DAYS,
+                    current_status=existing_batch.status if row.stock_quantity == 0 else None,
+                )
                 inv_updated += 1
 
         for row in sales_rows:
@@ -252,7 +275,7 @@ def import_inventory_file(
 
     inv_summary: SheetImportSummary | None = None
     if parsed.has_inventory:
-        inv_rejected = parsed.inventory_rejected_rows + inv_dup_count
+        inv_rejected = parsed.inventory_rejected_rows + inv_dup_count + inv_commitment_rejected
         inv_summary = SheetImportSummary(
             total_rows=parsed.inventory_total_rows,
             imported_rows=inv_imported,
