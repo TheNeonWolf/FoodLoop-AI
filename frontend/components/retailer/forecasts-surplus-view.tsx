@@ -153,14 +153,19 @@ export function ForecastsSurplusView() {
   const handleAcceptRecommendation = async (rec: SurplusRecommendation) => {
     if (rec.recommendedAction === "donate") {
       try {
+        const numericForecastId = Number(rec.id);
         const created = await createDonationListing(
           {
             storeId: activeStore.id,
             sku: rec.sku,
             productName: rec.productName,
+            batchId: rec.batchCode,
+            forecastId: Number.isFinite(numericForecastId)
+              ? numericForecastId
+              : undefined,
             quantity: rec.projectedSurplusQty,
             unit: rec.unit,
-            expiryDate: "2026-12-08",
+            expiryDate: rec.expiryDate || "2026-12-10",
             pickupWindowStart: "16:00",
             pickupWindowEnd: "18:30",
             storageRequirement:

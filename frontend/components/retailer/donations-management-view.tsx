@@ -498,10 +498,20 @@ export function DonationsManagementView() {
                         </span>
                       </h2>
                       <p className="text-xs text-muted-foreground">
-                        Pickup window: {listing.pickupWindowStart} –{" "}
-                        {listing.pickupWindowEnd} · Use by{" "}
+                        Pickup window: {listing.pickupWindowStart}
+                        {listing.pickupWindowEnd
+                          ? ` – ${listing.pickupWindowEnd}`
+                          : ""}{" "}
+                        · Use by{" "}
                         <span className="font-mono">{listing.expiryDate}</span>
                       </p>
+                      {listing.quantityRemaining !== undefined && (
+                        <p className="text-xs text-muted-foreground font-mono">
+                          Remaining: {listing.quantityRemaining} · Reserved:{" "}
+                          {listing.quantityReserved ?? 0} · Collected:{" "}
+                          {listing.quantityCollected ?? 0}
+                        </p>
+                      )}
                       {listing.notes && (
                         <p className="text-xs text-muted-foreground">
                           {listing.notes}
@@ -509,13 +519,15 @@ export function DonationsManagementView() {
                       )}
                     </div>
 
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => handleCancelListing(listing)}
-                    >
-                      Cancel listing
-                    </Button>
+                    {dataMode === "mock" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCancelListing(listing)}
+                      >
+                        Cancel listing
+                      </Button>
+                    )}
                   </CardContent>
                 </Card>
               ))

@@ -174,6 +174,7 @@ export function InventoryOverviewView() {
           storeId: activeStore.id,
           sku: donateItem.sku,
           productName: donateItem.name,
+          batchId: donateItem.batchCode,
           quantity: qty,
           unit: donateItem.unit,
           expiryDate: donateItem.expiryDate,

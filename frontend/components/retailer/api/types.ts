@@ -46,6 +46,16 @@ export interface ImportValidationError {
   value: string;
   message: string;
   suggestion?: string;
+  sheet?: string;
+  errorCode?: string;
+}
+
+export interface SheetImportSummary {
+  totalRows: number;
+  importedCount: number;
+  updatedCount: number;
+  errorCount: number;
+  skippedDuplicates?: number;
 }
 
 export interface InventoryImportSummary {
@@ -57,6 +67,8 @@ export interface InventoryImportSummary {
   importedCount: number;
   updatedCount: number;
   errorCount: number;
+  skippedDuplicates?: number;
+  salesSummary?: SheetImportSummary;
   errors: ImportValidationError[];
   source: "api" | "mock";
 }
@@ -77,6 +89,7 @@ export interface SurplusRecommendation {
   productName: string;
   category: string;
   batchCode: string;
+  expiryDate?: string;
   projectedSurplusQty: number;
   unit: string;
   hoursToExpiry: number;
@@ -93,6 +106,9 @@ export interface DonationListing {
   sku: string;
   productName: string;
   quantity: number;
+  quantityReserved?: number;
+  quantityRemaining?: number;
+  quantityCollected?: number;
   unit: string;
   expiryDate: string;
   pickupWindowStart: string;
@@ -122,6 +138,8 @@ export interface CreateDonationPayload {
   storeId: string;
   sku: string;
   productName: string;
+  batchId?: string;
+  forecastId?: number;
   quantity: number;
   unit: string;
   expiryDate: string;

@@ -87,6 +87,8 @@ function normalizeImportResponse(
       value: String(item.raw_value ?? item.value ?? ""),
       message: String(item.message ?? item.error ?? "Validation failed"),
       suggestion: item.suggestion ? String(item.suggestion) : undefined,
+      sheet: item.sheet ? String(item.sheet) : undefined,
+      errorCode: item.error_code ? String(item.error_code) : undefined,
     };
   });
 
@@ -106,6 +108,27 @@ function normalizeImportResponse(
   const rejectedCount = Number(
     invSummary.rejected_rows ?? invSummary.errorCount ?? errors.length
   );
+  const skippedDuplicates =
+    invSummary.skipped_duplicates !== undefined
+      ? Number(invSummary.skipped_duplicates)
+      : undefined;
+
+  const rawSales = raw.sales_summary as Record<string, unknown> | null | undefined;
+  const salesSummary =
+    rawSales && typeof rawSales === "object"
+      ? {
+          totalRows: Number(rawSales.total_rows ?? 0),
+          importedCount: Number(
+            rawSales.imported_rows ?? rawSales.inserted_rows ?? 0
+          ),
+          updatedCount: Number(rawSales.updated_rows ?? 0),
+          errorCount: Number(rawSales.rejected_rows ?? 0),
+          skippedDuplicates:
+            rawSales.skipped_duplicates !== undefined
+              ? Number(rawSales.skipped_duplicates)
+              : undefined,
+        }
+      : undefined;
 
   const statusRaw = String(raw.status ?? "");
   const status: InventoryImportSummary["status"] =
@@ -126,6 +149,8 @@ function normalizeImportResponse(
     importedCount,
     updatedCount,
     errorCount: Math.max(rejectedCount, errors.length),
+    skippedDuplicates,
+    salesSummary,
     errors,
     source: "api",
   };
@@ -318,6 +343,7 @@ export async function fetchForecastsAndSurplus(
         productName: String(item.product_name ?? ""),
         category: "Perishables",
         batchCode: String(item.batch_id ?? ""),
+        expiryDate: item.expiry_date ? String(item.expiry_date) : undefined,
         projectedSurplusQty: surplus,
         unit: "units",
         hoursToExpiry: Math.max(12, horizon * 24),
@@ -455,17 +481,32 @@ export async function fetchDonationsAndRequests(
       ? requestsData
       : (requestsData?.items ?? []);
 
+    const pickupWindowByDonation = new Map<string, string>();
     const listings: DonationListing[] = rawListings.map((row) => {
+      const id = String(row.id ?? "");
       const pickupWindow = String(row.pickup_window ?? "09:00-17:00");
+      pickupWindowByDonation.set(id, pickupWindow);
       const timeMatch = pickupWindow.match(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/);
       const start = timeMatch ? timeMatch[1] : pickupWindow;
       const end = timeMatch ? timeMatch[2] : "";
       const st = String(row.status ?? "available");
       return {
-        id: String(row.id ?? ""),
+        id,
         sku: String(row.product_id ?? ""),
         productName: String(row.product_name ?? ""),
         quantity: Number(row.quantity_listed ?? 0),
+        quantityReserved:
+          row.quantity_reserved !== undefined
+            ? Number(row.quantity_reserved)
+            : undefined,
+        quantityRemaining:
+          row.quantity_remaining !== undefined
+            ? Number(row.quantity_remaining)
+            : undefined,
+        quantityCollected:
+          row.quantity_collected !== undefined
+            ? Number(row.quantity_collected)
+            : undefined,
         unit: "units",
         expiryDate: String(row.expiry_date ?? ""),
         pickupWindowStart: start.trim(),
@@ -485,15 +526,17 @@ export async function fetchDonationsAndRequests(
 
     const requests: DonationRequest[] = rawRequests.map((row) => {
       const st = String(row.status ?? "pending");
+      const donationId = String(row.donation_id ?? "");
       return {
         id: String(row.id ?? ""),
-        donationId: String(row.donation_id ?? ""),
+        donationId,
         charityName: String(row.charity_name ?? row.charity_id ?? "Charity"),
         charityContact: String(row.charity_id ?? ""),
-        productName: String(row.product_name ?? `Donation #${row.donation_id}`),
+        productName: String(row.product_name ?? `Donation #${donationId}`),
         requestedQty: Number(row.requested_quantity ?? 0),
         unit: "units",
-        proposedPickupWindow: "Scheduled window",
+        proposedPickupWindow:
+          pickupWindowByDonation.get(donationId) ?? "Scheduled window",
         status:
           st === "approved"
             ? "approved"
@@ -539,7 +582,7 @@ export async function createDonationListing(
     };
   }
 
-  const body = {
+  const body: Record<string, unknown> = {
     store_id: payload.storeId,
     product_id: payload.sku,
     quantity_listed: payload.quantity,
@@ -547,6 +590,12 @@ export async function createDonationListing(
     pickup_window: `${payload.expiryDate} ${payload.pickupWindowStart}-${payload.pickupWindowEnd}`,
     approved_by_user_id: "USER-RET-001",
   };
+  if (payload.batchId) {
+    body.batch_id = payload.batchId;
+  }
+  if (payload.forecastId !== undefined) {
+    body.forecast_id = payload.forecastId;
+  }
 
   let response: Response;
   try {

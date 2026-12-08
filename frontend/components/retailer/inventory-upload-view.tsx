@@ -496,8 +496,28 @@ export function InventoryUploadView() {
                   >
                     {summary.errorCount}
                   </p>
+                  {summary.skippedDuplicates !== undefined &&
+                    summary.skippedDuplicates > 0 && (
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {summary.skippedDuplicates} duplicate rows skipped
+                      </p>
+                    )}
                 </div>
               </div>
+
+              {summary.salesSummary && summary.salesSummary.totalRows > 0 && (
+                <div className="rounded-md border border-border bg-muted/30 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-foreground">
+                    Sales history sheet imported
+                  </span>
+                  <div className="flex flex-wrap gap-4 font-mono text-muted-foreground">
+                    <span>Total: {summary.salesSummary.totalRows}</span>
+                    <span>Imported: {summary.salesSummary.importedCount}</span>
+                    <span>Updated: {summary.salesSummary.updatedCount}</span>
+                    <span>Rejected: {summary.salesSummary.errorCount}</span>
+                  </div>
+                </div>
+              )}
 
               {summary.errors.length > 0 && (
                 <div className="space-y-3">
@@ -543,11 +563,21 @@ export function InventoryUploadView() {
                               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                                 {err.field}
                               </code>
+                              {err.sheet && (
+                                <span className="ml-1.5 text-[11px] text-muted-foreground">
+                                  ({err.sheet})
+                                </span>
+                              )}
                             </TableCell>
                             <TableCell className="font-mono text-xs text-urgency-critical">
                               {err.value || "(empty)"}
                             </TableCell>
                             <TableCell className="text-xs text-foreground">
+                              {err.errorCode && (
+                                <code className="mr-1.5 rounded bg-muted px-1 py-0.5 font-mono text-[11px]">
+                                  {err.errorCode}
+                                </code>
+                              )}
                               {err.message}
                             </TableCell>
                             <TableCell className="hidden md:table-cell text-xs text-muted-foreground">
