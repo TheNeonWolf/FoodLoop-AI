@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import get_settings
 from app.core.exceptions import DomainError
+from app.models.donation import Donation
 from app.models.inventory import InventoryBatch
 from app.models.product import Product
 from app.models.store import Store
@@ -18,6 +19,46 @@ from app.schemas.inventory import (
     ProductBatchDetail,
     ProductInventoryDetailResponse,
 )
+
+ACTIVE_DONATION_STATUSES = ("available", "partially_claimed", "claimed")
+
+
+def get_batch_committed_quantity(db: Session, batch_id: int) -> int:
+    """Return total uncollected units currently committed to active donations for a batch."""
+    committed = db.scalar(
+        select(
+            func.coalesce(
+                func.sum(Donation.quantity_reserved + Donation.quantity_remaining),
+                0,
+            )
+        ).where(
+            Donation.batch_id == batch_id,
+            Donation.status.in_(ACTIVE_DONATION_STATUSES),
+        )
+    )
+    return int(committed or 0)
+
+
+def get_batch_available_for_donation(db: Session, batch: InventoryBatch) -> int:
+    """Single source of truth for unallocated batch stock available for donation."""
+    committed = get_batch_committed_quantity(db, batch.id)
+    return max(0, batch.stock_quantity - committed)
+
+
+def get_demo_user(db: Session, demo_user_id: str) -> User:
+    """Look up a demo user or raise 403 DEMO_ACCESS_DENIED."""
+    user = db.scalar(
+        select(User)
+        .options(joinedload(User.store), joinedload(User.charity))
+        .where(User.user_code == demo_user_id)
+    )
+    if user is None:
+        raise DomainError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="DEMO_ACCESS_DENIED",
+            message=f"Unknown demo user '{demo_user_id}'",
+        )
+    return user
 
 
 def compute_batch_status(
@@ -46,15 +87,7 @@ def resolve_store_scope(
     if not demo_user_id:
         return requested_store_id
 
-    user = db.scalar(
-        select(User).options(joinedload(User.store)).where(User.user_code == demo_user_id)
-    )
-    if user is None:
-        raise DomainError(
-            status_code=status.HTTP_403_FORBIDDEN,
-            error_code="DEMO_ACCESS_DENIED",
-            message=f"Unknown demo user '{demo_user_id}'",
-        )
+    user = get_demo_user(db, demo_user_id)
 
     if user.role == "retailer":
         if user.store is None:

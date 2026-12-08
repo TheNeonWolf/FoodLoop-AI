@@ -1,23 +1,81 @@
 # FoodLoop AI — Backend Service
 
-FastAPI + PostgreSQL 16 backend for FoodLoop AI (Person 1).
+FastAPI + PostgreSQL 16 backend for FoodLoop AI.
 
-> **Hackathon MVP Notice:** This backend uses lightweight, demo-level actor identification (`store_id`, `charity_id`, `user_id` and seeded demo records). It is **not** production authentication or security.
+> **Hackathon MVP Notice:** This backend uses lightweight, demo-level access control via seeded demo IDs (`store_id`, `charity_id`, `user_id`) and the optional `X-Demo-User-Id` header. It is **not** production authentication or security.
 
 ---
 
-## 1. Local Setup & Startup
+## 1. Architecture Overview
 
-### 1.1 Configure Environment Variables
-From the repository root (`FoodLoop-AI/`), copy `.env.example` to `.env`:
+Layered FastAPI architecture under `backend/app/`:
+- **`core/`** — Pydantic settings ([`config.py`](app/core/config.py)) and structured [`DomainError`](app/core/exceptions.py) handling.
+- **`database/`** — SQLAlchemy 2.x engine/session factory ([`connection.py`](app/database/connection.py)), `Base` + `TimestampMixin` ([`base.py`](app/database/base.py)), and idempotent demo seeder ([`seed.py`](app/database/seed.py)).
+- **`models/`** — 10 PostgreSQL entities (`users`, `stores`, `charities`, `products`, `inventory_batches`, `sales_records`, `forecast_results`, `donations`, `donation_requests`, `collection_records`) with `CHECK` and `UNIQUE` constraints.
+- **`schemas/`** — Pydantic v2 request/response DTOs and Person 2 integration contracts.
+- **`utils/`** — `.xlsx` / `.csv` parser and row-level validator ([`parsers.py`](app/utils/parsers.py)).
+- **`services/`** — Import UPSERT service, inventory/directory queries, forecasting orchestration + `ForecastProvider`, donation & transaction-locked request lifecycle, matching orchestration + `CharityMatcherProvider`, and impact analytics.
+- **`api/routes/`** — Versioned REST endpoints under `/api/v1` plus `/health`.
+
+---
+
+## 2. Database Entities
+
+| Table | Key Identity / Constraints | Purpose |
+|---|---|---|
+| `stores` | Unique `store_code` (`STORE-001`, `STORE-002`) | Participating retailers |
+| `charities` | Unique `charity_code` (`CHARITY-001`, `CHARITY-002`) | Recipient charities + `accepted_categories` |
+| `users` | Unique `user_code`, `role IN ('retailer', 'charity', 'admin')` | Demo actors (`USER-RET-001`, `USER-CHR-001`, `USER-ADM-001`) |
+| `products` | Unique `product_code`, `default_unit_price >= 0` | Master product catalog |
+| `inventory_batches` | Unique `(store_id, product_id, batch_code)`, `stock_quantity >= 0` | Batch stock imported via Excel/CSV (UPSERT target) |
+| `sales_records` | Unique `(sale_date, store_id, product_id)`, `units_sold >= 0` | Daily aggregate historical sales (UPSERT target) |
+| `forecast_results` | `predicted_surplus_qty >= 0`, `0 <= confidence_score <= 1` | Advisory predictions (`status='pending_review'` initially) |
+| `donations` | `quantity_listed = quantity_reserved + quantity_remaining + quantity_collected`, all `>= 0` | Retailer-approved donation listings |
+| `donation_requests` | `requested_quantity > 0`, `status IN ('pending','approved','rejected','cancelled','collected')` | Charity claim requests |
+| `collection_records` | Unique `donation_request_id`, `collected_quantity > 0` | Completed rescues powering `/api/v1/impact` |
+
+---
+
+## 3. REST API Endpoints
+
+Full request/response JSON schemas live in [`docs/API_CONTRACT.md`](../docs/API_CONTRACT.md).
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/health` | Health check and PostgreSQL connectivity |
+| `POST` | `/api/v1/inventory/import` | Upload `.xlsx` or `.csv` inventory & optional `sales_history` (UPSERT) |
+| `GET` | `/api/v1/inventory` | List inventory batches (`store_id`, `category`, `expiring_within_days`, `search`) |
+| `GET` | `/api/v1/inventory/{product_id}` | Product details and batch breakdown |
+| `POST` | `/api/v1/forecasts/run` | Invoke `ForecastProvider` and store `pending_review` predictions |
+| `GET` | `/api/v1/forecasts` | Retrieve persisted forecasts (`store_id`, `product_id`, `status`, `min_surplus`) |
+| `POST` | `/api/v1/donations` | Retailer approves/publishes a donation listing |
+| `GET` | `/api/v1/donations` | Browse/filter donation listings (`store_id`, `category`, `status`, `only_available`, `expiring_before`) |
+| `GET` | `/api/v1/matches?donation_id=...` | Invoke `CharityMatcherProvider` for ranked charity recommendations (read-only) |
+| `POST` | `/api/v1/donations/{id}/requests` | Charity submits a `pending` request |
+| `GET` | `/api/v1/requests` | List requests scoped by retailer store or charity |
+| `PATCH` | `/api/v1/requests/{id}/status` | Transaction-safe `approved`, `rejected`, `cancelled`, or `collected` (full/partial) |
+| `GET` | `/api/v1/impact` | Rescued food analytics from `collection_records` (`by_category`, `by_store`, `by_charity`) |
+| `GET` | `/api/v1/stores` | List participating stores |
+| `GET` | `/api/v1/charities` | List partner charities |
+
+---
+
+## 4. Local Setup, Docker PostgreSQL & Startup
+
+### 4.1 Environment Variables
+From the repository root (`FoodLoop-AI/`):
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-> Never commit `.env` to version control. `.env.example` uses port `5433` for Docker PostgreSQL to avoid colliding with any local PostgreSQL installation on port `5432`.
+Key variables (see [`.env.example`](../.env.example); never commit `.env`):
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` (default `5433`)
+- `DATABASE_URL` (`postgresql+psycopg://foodloop:foodloop_dev_password@localhost:5433/foodloop_ai`)
+- `CORS_ORIGINS` (comma-separated origins, e.g. `http://localhost:3000,http://localhost:5173`)
+- `NEAR_EXPIRY_THRESHOLD_DAYS` (default `3`), `MAX_UPLOAD_SIZE_BYTES` (default `10485760`)
 
-### 1.2 Start PostgreSQL via Docker Compose
+### 4.2 Start PostgreSQL with Docker Compose
 From the repository root:
 
 ```powershell
@@ -25,10 +83,10 @@ docker compose up -d
 docker compose ps
 ```
 
-Confirm `foodloop-postgres` shows status `healthy` on port `5433 -> 5432`.
+Verify `foodloop-postgres` is `healthy` on host port `5433 -> 5432` (host port `5433` avoids collisions with any local PostgreSQL installation on `5432`).
 
-### 1.3 Create & Activate the Python Virtual Environment
-From the repository root (using Python 3.13):
+### 4.3 Virtual Environment & Dependencies
+From the repository root:
 
 ```powershell
 py -3.13 -m venv backend\.venv
@@ -36,137 +94,75 @@ py -3.13 -m venv backend\.venv
 pip install -r backend\requirements.txt
 ```
 
-### 1.4 Seed Demo Data
-From `backend/` (with `.venv` activated):
-
-```powershell
-cd backend
-python -m app.database.seed
-```
-
-Seeded demo IDs:
-- **Stores:** `STORE-001` (`FreshMart Central`), `STORE-002` (`GreenGrocer North`)
-- **Charities:** `CHARITY-001` (`City Harvest Kitchen`), `CHARITY-002` (`Neighborhood Food Bridge`)
-- **Users:** `USER-RET-001`, `USER-CHR-001`, `USER-ADM-001`
-
-### 1.5 Start the FastAPI Server
+### 4.4 Seed Demo Data & Run Server
 From `backend/`:
 
 ```powershell
+python -m app.database.seed
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-- Health check: `GET http://localhost:8000/health`
-- Interactive Swagger UI: `http://localhost:8000/docs`
-- API Contract: [`docs/API_CONTRACT.md`](../docs/API_CONTRACT.md)
+- **Swagger UI:** `http://localhost:8000/docs`
+- **Health Check:** `http://localhost:8000/health`
+
+### 4.5 Demo User IDs & Access Scoping (`X-Demo-User-Id`)
+- `USER-RET-001` (`retailer`, `STORE-001`) — scoped to `STORE-001` across inventory, forecasts, donations, matches, requests, and impact; can `approved`/`rejected`/`collected` requests for `STORE-001`.
+- `USER-CHR-001` (`charity`, `CHARITY-001`) — can browse `/donations`, submit requests for `CHARITY-001`, view own `/matches` and `/impact`, and `cancelled` only its own requests.
+- `USER-ADM-001` (`admin`) — unrestricted demo access.
 
 ---
 
-## 2. Excel / CSV Inventory Integration
+## 5. Excel / CSV Inventory Integration
 
-### 2.1 Sample Template
-A ready-to-use Excel workbook is provided at [`sample_data/inventory_template.xlsx`](../sample_data/inventory_template.xlsx) containing:
-- **`inventory` worksheet:** `store_id`, `product_id`, `product_name`, `category`, `batch_id`, `stock_quantity`, `expiry_date`, `unit_price`
-- **`sales_history` worksheet (optional):** `date`, `store_id`, `product_id`, `units_sold`
-
-Supported upload formats: `.xlsx` and `.csv` (`.xls` is deferred for MVP and returns HTTP `400`).
-
-### 2.2 Uploading via Swagger UI
-1. Start the FastAPI server and open `http://localhost:8000/docs`.
-2. Expand **`POST /api/v1/inventory/import`**.
-3. Click **Try it out**.
-4. Leave `import_type` as `auto` (or choose `inventory` / `sales`), upload `sample_data/inventory_template.xlsx` in the `file` field, and click **Execute**.
-
-### 2.3 Example Request (`curl`)
-
-```bash
-curl -X POST "http://localhost:8000/api/v1/inventory/import?import_type=auto" \
-  -F "file=@../sample_data/inventory_template.xlsx"
-```
-
-### 2.4 Example Response (`200 OK`)
-
-```json
-{
-  "filename": "inventory_template.xlsx",
-  "import_type": "auto",
-  "total_rows": 18,
-  "imported_rows": 18,
-  "updated_rows": 0,
-  "rejected_rows": 0,
-  "skipped_duplicates": 0,
-  "inventory_summary": {
-    "total_rows": 8,
-    "imported_rows": 8,
-    "updated_rows": 0,
-    "rejected_rows": 0,
-    "skipped_duplicates": 0
-  },
-  "sales_summary": {
-    "total_rows": 10,
-    "imported_rows": 10,
-    "updated_rows": 0,
-    "rejected_rows": 0,
-    "skipped_duplicates": 0
-  },
-  "errors": []
-}
-```
-
-### 2.5 UPSERT & Duplicate Behavior
-- **Inventory batches** are uniquely keyed by `(store_id, product_id, batch_id)`:
-  - Re-uploading an existing batch updates `stock_quantity`, `expiry_date`, and `unit_price` (`updated_rows`).
-  - Duplicate batch rows within the same uploaded file are rejected (`DUPLICATE_IN_FILE`, `skipped_duplicates`).
-- **Sales history** represents daily aggregate units sold keyed by `(date, store_id, product_id)`:
-  - Re-uploading an existing `(date, store_id, product_id)` updates `units_sold` (`updated_rows`).
-  - Duplicate rows within the same upload are rejected (`DUPLICATE_IN_FILE`).
-
-### 2.6 Common Validation Error Codes
-
-| HTTP Status | `error_code` | Meaning |
-|---|---|---|
-| `400` | `UNSUPPORTED_FILE_FORMAT` | File is not `.xlsx` or `.csv` (e.g. `.xls`, `.txt`) |
-| `400` | `EMPTY_FILE` | File has 0 bytes, no worksheets, or headers without data rows |
-| `400` | `MISSING_REQUIRED_COLUMNS` | One or more required columns are missing |
-| `400` | `MALFORMED_FILE` / `MALFORMED_WORKSHEET` | Corrupt file, duplicate column headers, or invalid sheet layout |
-| `413` | `FILE_TOO_LARGE` | File exceeds `MAX_UPLOAD_SIZE_BYTES` (default 10 MB) |
-| `200` (row error) | `MISSING_VALUE` | Required cell value is blank |
-| `200` (row error) | `INVALID_VALUE` | Negative or non-numeric `stock_quantity`, `unit_price`, or `units_sold` |
-| `200` (row error) | `INVALID_DATE` | Unrecognized date format (use `YYYY-MM-DD`, `DD/MM/YYYY`, or Excel date cells) |
-| `200` (row error) | `DUPLICATE_IN_FILE` | Duplicate `(store_id, product_id, batch_id)` or `(date, store_id, product_id)` in same upload |
-| `200` (row error) | `UNKNOWN_PRODUCT` | Sales row references a `product_id` not yet imported |
+- **Sample Workbook:** [`sample_data/inventory_template.xlsx`](../sample_data/inventory_template.xlsx) (`inventory` sheet + optional `sales_history` sheet).
+- **Supported Formats:** `.xlsx` and `.csv` (`.xls` returns `400 UNSUPPORTED_FILE_FORMAT`).
+- **Swagger Upload:** Open `http://localhost:8000/docs` -> `POST /api/v1/inventory/import` -> **Try it out** -> upload `inventory_template.xlsx` -> **Execute**.
+- **UPSERT & Commitment Rules:**
+  - Inventory batches UPSERT on `(store_id, product_id, batch_code)` and reject intra-file duplicates (`DUPLICATE_IN_FILE`).
+  - Re-imports attempting to reduce `stock_quantity` below active donation commitments (`SUM(quantity_reserved + quantity_remaining)`) are rejected with `STOCK_BELOW_COMMITTED`.
+  - Sales history UPSERTs daily aggregates on `(sale_date, store_id, product_id)` and requires an existing `product_id` (`UNKNOWN_PRODUCT` otherwise).
 
 ---
 
-## 3. Forecasting Integration (Person 2 Interface)
+## 6. Donation Lifecycle, Reservations & Impact Methodology
 
-The backend forecasting routes (`POST /api/v1/forecasts/run` and `GET /api/v1/forecasts`) are decoupled from ML model logic via [`ForecastProvider`](app/services/forecast_provider.py).
-
-- **Default Mock:** `MockForecastProvider` (`model_version = "mock-fixture-v1"`) returns predetermined/configurable fixture predictions for backend integration testing and does **not** perform demand forecasting or statistical calculations.
-- **How Person 2 Connects the Real Model:**
-  1. Create an adapter implementing `ForecastProvider` (`model_version: str` and `predict(batches: list[ForecastBatchInput]) -> list[ForecastPredictionOutput]`).
-  2. Accept `list[ForecastBatchInput]` (raw inventory + chronological `sales_history` as documented in [`docs/API_CONTRACT.md`](../docs/API_CONTRACT.md)) and return one `ForecastPredictionOutput` per `(store_id, product_id, batch_id)`.
-  3. Raise `ForecastProviderError` on inference errors.
-  4. Return the real adapter from `get_forecast_provider()` in `backend/app/services/forecast_provider.py`. REST endpoints, validation, and PostgreSQL persistence require no changes.
+- **Status Recomputation:** `available` (0 reserved, 0 collected, >0 remaining), `partially_claimed` (>0 reserved or collected, >0 remaining), `claimed` (0 remaining, >0 reserved), `completed` (0 remaining, 0 reserved, >0 collected), `cancelled` (explicit retailer cancel).
+- **Transaction Safety (`PATCH /api/v1/requests/{id}/status`):** Acquires PostgreSQL `SELECT ... FOR UPDATE` locks in strict `Donation -> DonationRequest -> InventoryBatch` order:
+  - `pending -> approved`: validates `expiry_date >= today` and reserves `requested_quantity` from `quantity_remaining`.
+  - `approved -> rejected | cancelled`: releases `requested_quantity` back to `quantity_remaining`.
+  - `approved -> collected`: validates `expiry_date >= today`, records `collected_quantity` (default `requested_quantity`), returns any uncollected partial difference to `quantity_remaining`, decrements `inventory_batches.stock_quantity` by `collected_quantity`, and inserts one unique `CollectionRecord`.
+- **Impact Calculation:** `GET /api/v1/impact` queries **only** `collection_records` (`estimated_value_saved = collected_quantity * donation.unit_price`). Pending, approved-uncollected, rejected, cancelled, and forecast quantities are never counted.
 
 ---
 
-## 4. Running Tests
+## 7. Person 2 ML Integration (`ForecastProvider` & `CharityMatcherProvider`)
 
-### Default SQLite Unit Tests
+Both AI components live behind clean `Protocol` interfaces with pure fixture mocks (`model_version = "mock-fixture-v1"`):
+- **Forecasting ([`forecast_provider.py`](app/services/forecast_provider.py)):** Implement `ForecastProvider` (`model_version: str`, `predict(batches: list[ForecastBatchInput]) -> list[ForecastPredictionOutput]`), raise `ForecastProviderError` on failures, and return your adapter from `get_forecast_provider()`.
+- **Charity Matching ([`matching_provider.py`](app/services/matching_provider.py)):** Implement `CharityMatcherProvider` (`model_version: str`, `is_mock: bool = False`, `match(request: MatchRequestInput) -> CharityMatchOutput`), raise `MatchingProviderError` on failures, and return your adapter from `get_charity_matcher_provider()`.
+
+---
+
+## 8. Testing & Troubleshooting
+
+### Run SQLite Unit & API Suite
 From `backend/`:
-
 ```powershell
 pytest -v
 ```
 
-### PostgreSQL 16 Integration Tests
+### Run PostgreSQL 16 Integration & Concurrency Suite
 With `foodloop-postgres` running and `.env` configured:
-
 ```powershell
 $env:TEST_USE_ENV_DB="1"
 pytest -v
 Remove-Item Env:TEST_USE_ENV_DB
 ```
+*(Runs inside isolated schema `pytest_smoke` with `-csearch_path=pytest_smoke` and cleans up afterward without touching `public` or `foodloop_postgres_data`.)*
 
-PostgreSQL tests run inside an isolated temporary schema (`pytest_smoke`) and clean up that schema afterward without resetting `public` data or the Docker volume.
+### Common Errors
+- **`UNSUPPORTED_FILE_FORMAT` (`400`):** Convert `.xls` to `.xlsx` or `.csv`.
+- **`STOCK_BELOW_COMMITTED` (row error):** Uploaded `stock_quantity` is below units already reserved/listed in active donations.
+- **`INSUFFICIENT_QUANTITY` / `INVALID_STATUS_TRANSITION` (`409`):** Concurrent request claimed remaining units or invalid/duplicate transition attempted.
+- **`EXPIRED_DONATION` (`409`):** Donation `expiry_date` is before today during approval or collection.
+- **Port `5432` conflict on Windows:** `.env.example` and `docker-compose.yml` default to host port `5433` to avoid conflicting with local Windows PostgreSQL services.

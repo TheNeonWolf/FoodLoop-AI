@@ -112,6 +112,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 - **Inventory Batches (`store_id + product_id + batch_id`):**
   - **Within the same uploaded file:** If the same `(store_id, product_id, batch_id)` appears more than once in the same upload, the duplicate row(s) are **rejected** with a row-level `DUPLICATE_IN_FILE` error so ambiguous quantities in a single upload are never silently overwritten.
   - **Against existing database records (UPSERT):** If `(store_id, product_id, batch_id)` already exists in PostgreSQL, the backend **updates** `stock_quantity`, `expiry_date`, and `unit_price` (and product metadata if changed) rather than inserting a duplicate row, and counts the row under `updated_rows`.
+  - **Interaction with Active Donation Commitments:** `inventory_batches.stock_quantity` is the physical on-hand stock. If an existing batch already has active donation commitments (`committed = SUM(quantity_reserved + quantity_remaining)` across `available`, `partially_claimed`, and `claimed` donations for that batch), a re-import attempting to set `stock_quantity < committed` is **rejected** with row-level `STOCK_BELOW_COMMITTED` so reserved or listed charity stock cannot be silently invalidated.
 - **Sales History (`date + store_id + product_id` — daily aggregate):**
   - **Within the same uploaded file:** Duplicate `(date, store_id, product_id)` rows in the same upload are **rejected** with a row-level `DUPLICATE_IN_FILE` error (multiple rows for the same store/product/date inside one file are treated as ambiguous rather than summed automatically).
   - **Against existing database records (UPSERT):** If `(sale_date, store_id, product_id)` already exists in PostgreSQL, the backend **updates** `units_sold` with the newly uploaded daily aggregate instead of creating a duplicate record, and counts the row under `updated_rows`.
@@ -337,6 +338,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 ### 4.7 Create Donation Listing (Retailer Approval)
 - **`POST /api/v1/donations`**
 - **Purpose:** Retailer explicitly approves and publishes a donation listing (optionally linked to a `forecast_id`, which marks that forecast `approved`).
+- **Headers (optional):** `X-Demo-User-Id` — if provided, must be a `retailer` assigned to `store_id` (or `admin`); charities and cross-store retailers receive `403 DEMO_ACCESS_DENIED`.
 - **Request Body:**
 ```json
 {
@@ -349,12 +351,14 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
   "approved_by_user_id": "USER-RET-001"
 }
 ```
-- **Validation & Transaction Rules:**
-  - `quantity_listed` must be `> 0`.
-  - If `batch_id` is supplied, validates that `(store_id, product_id, batch_id)` exists, `unit_price` and `expiry_date` default from the batch, and total `quantity_listed` across non-cancelled donations for that batch does not exceed `batch.stock_quantity` (else `409 Conflict`).
-  - If `batch_id` is omitted, `expiry_date` (`YYYY-MM-DD`) is required in the request body and `unit_price` defaults to `product.default_unit_price` if omitted.
-  - Initializes `quantity_remaining = quantity_listed`, `quantity_reserved = 0`, `quantity_collected = 0`, `status = "available"`.
-  - If `forecast_id` is provided, verifies the forecast exists, matches `(store_id, product_id)`, and is not already `approved` (else `409 Conflict`), then marks it `"approved"`.
+- **Validation & Transaction Rules (Single Source of Truth for Available Inventory):**
+  - `quantity_listed` must be `> 0`, and `pickup_window` must be non-empty.
+  - Inside a database transaction (`SELECT ... FOR UPDATE` on the target `inventory_batches` row):
+    - If `batch_id` is supplied, validates that `(store_id, product_id, batch_id)` exists (`404 BATCH_NOT_FOUND`), `unit_price` and `expiry_date` default from the batch, and `expiry_date >= today` (`409 EXPIRED_BATCH`).
+    - Computes `committed = SUM(quantity_reserved + quantity_remaining)` across active (`available`, `partially_claimed`, `claimed`) donations for that batch, and requires `quantity_listed <= (batch.stock_quantity - committed)` (else `409 INSUFFICIENT_INVENTORY`). When requests are collected, `batch.stock_quantity` is decremented by `collected_quantity` so collected food can never be listed again.
+    - If `batch_id` is omitted, `expiry_date` (`YYYY-MM-DD`, `>= today`) is required in the request body and `unit_price` defaults to `product.default_unit_price` if omitted.
+    - Initializes `quantity_remaining = quantity_listed`, `quantity_reserved = 0`, `quantity_collected = 0`, `status = "available"`.
+    - If `forecast_id` is provided, locks and verifies the forecast exists, matches `(store_id, product_id)` (and `batch_id` if present), and is not already `approved` (else `409 DUPLICATE_DONATION`), then marks it `"approved"`.
 - **Response (`201 Created`):**
 ```json
 {
@@ -383,6 +387,7 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 ### 4.8 View Available Donations (Charity Marketplace)
 - **`GET /api/v1/donations`**
 - **Purpose:** Retrieve and filter donation listings (separate from AI charity matching, which is exposed at `GET /api/v1/matches`).
+- **Headers (optional):** `X-Demo-User-Id` — if a `retailer` user is passed, listings are scoped to their store (`403 DEMO_ACCESS_DENIED` on mismatched `store_id`); charities and admins can browse across all stores.
 - **Query Parameters (all optional):**
   - `store_id` (string)
   - `category` (string)
@@ -423,32 +428,37 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 
 ### 4.8b Retrieve Charity Matching Recommendations (Person 2 Integration Endpoint)
 - **`GET /api/v1/matches`**
-- **Purpose:** Calls `CharityMatcherProvider` to return ranked charity recommendations for a specific donation listing.
+- **Purpose:** Calls `CharityMatcherProvider` to return ranked charity recommendations for a specific donation listing. **Advisory only — never creates `DonationRequest` rows, never reserves stock, and never modifies inventory.**
+- **Headers (optional):** `X-Demo-User-Id`
+  - `retailer`: must own the donation's store (`403 DEMO_ACCESS_DENIED` otherwise).
+  - `charity`: returns recommendations scoped to that charity's `charity_id`.
 - **Query Parameters:**
-  - `donation_id` (required integer — target donation listing ID)
+  - `donation_id` (required integer `> 0` — target donation listing ID)
   - `limit` (optional integer, default `20`, max `100`)
 - **Response (`200 OK`):**
 ```json
 {
   "donation_id": 4,
-  "model_version": "heuristic-mock-v1",
+  "model_version": "mock-fixture-v1",
+  "is_mock": true,
+  "note": "Recommendations are advisory only and do not reserve stock or create donation requests.",
   "matches": [
     {
       "charity_id": "CHARITY-001",
       "charity_name": "City Harvest Kitchen",
       "location": "Downtown District",
       "accepted_categories": ["Dairy", "Produce", "Bakery", "Prepared Meals"],
-      "match_score": 0.91,
-      "match_reasons": [
-        "Category 'Dairy' accepted by charity",
-        "Same pickup district (Downtown District)",
-        "High expiry urgency"
-      ]
+      "match_score": 0.9,
+      "match_reasons": ["Static mock fixture recommendation for CHARITY-001"]
     }
   ]
 }
 ```
-- **Error (`404 Not Found`):** If `donation_id` does not exist.
+- **Error Responses:**
+  - `403 DEMO_ACCESS_DENIED` — retailer queries another store's donation.
+  - `404 DONATION_NOT_FOUND` — `donation_id` does not exist.
+  - `409 DONATION_NOT_AVAILABLE` — donation is `claimed`, `completed`, or `cancelled`.
+  - `502 MATCHING_PROVIDER_ERROR` / `INVALID_MATCH_OUTPUT` — provider failure or invalid recommendation schema/bounds.
 
 ---
 
@@ -464,9 +474,11 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 }
 ```
 - **Validation Rules:**
+  - **Headers (optional):** `X-Demo-User-Id` — if provided, must be a `charity` assigned to `charity_id` (or `admin`); retailers and mismatched charities receive `403 DEMO_ACCESS_DENIED`.
   - Donation must exist and be in `available` or `partially_claimed` status (`409 Conflict` otherwise).
   - `requested_quantity` must be `> 0` and `<= donation.quantity_remaining` (`409 Conflict` if exceeds remaining quantity).
-  - Creates request in `pending` status (does **not** reserve stock until approved). Optionally computes `match_score` via Person 2's matching service.
+  - Prevents duplicate active (`pending` or `approved`) requests from the same `charity_id` for the same `donation_id` (`409 DUPLICATE_ACTIVE_REQUEST`).
+  - Creates request in `pending` status (does **not** reserve stock until approved). `match_score` remains `null` unless populated separately.
 - **Response (`201 Created`):**
 ```json
 {
@@ -503,12 +515,12 @@ Each row represents the **daily aggregate units sold** for a given `(date, store
 
 | Current Status | Target Status | Quantity Mutation on Parent `Donation` | Side Effects |
 |---|---|---|---|
-| `pending` | `approved` | Requires `quantity_remaining >= requested_quantity` (else `409 Conflict`).<br>`quantity_reserved += requested_quantity`<br>`quantity_remaining -= requested_quantity` | Reserves stock; recomputes donation `status` |
+| `pending` | `approved` | Requires `expiry_date >= today` (else `409 EXPIRED_DONATION`) and `quantity_remaining >= requested_quantity` (else `409 INSUFFICIENT_QUANTITY`).<br>`quantity_reserved += requested_quantity`<br>`quantity_remaining -= requested_quantity` | Reserves stock; recomputes donation `status` |
 | `pending` | `rejected` | None | — |
 | `pending` | `cancelled` | None | — |
 | `approved` | `rejected` | `quantity_reserved -= requested_quantity`<br>`quantity_remaining += requested_quantity` | Releases reservation; recomputes donation `status` |
 | `approved` | `cancelled` | `quantity_reserved -= requested_quantity`<br>`quantity_remaining += requested_quantity` | Releases reservation; recomputes donation `status` |
-| `approved` | `collected` | `collected = collected_quantity ?? requested_quantity` (must satisfy `0 < collected <= requested_quantity`).<br>`quantity_reserved -= requested_quantity`<br>`quantity_collected += collected`<br>`quantity_remaining += (requested_quantity - collected)` | Creates one `CollectionRecord` (enforced unique per request); releases any uncollected portion back to `quantity_remaining`; recomputes donation `status` |
+| `approved` | `collected` | Requires `expiry_date >= today` (else `409 EXPIRED_DONATION`) and `collected = collected_quantity ?? requested_quantity` (`0 < collected <= requested_quantity`).<br>`quantity_reserved -= requested_quantity`<br>`quantity_collected += collected`<br>`quantity_remaining += (requested_quantity - collected)` | Creates one `CollectionRecord` (enforced unique per request); decrements `inventory_batches.stock_quantity` by `collected` (locks `Donation -> DonationRequest -> InventoryBatch`); releases uncollected portion to `quantity_remaining`; recomputes donation `status` |
 
 Any other transition (including repeated transitions to the same status, e.g. `approved -> approved`, or transitions out of terminal states `rejected`, `cancelled`, `collected`) returns `409 Conflict` (`error_code: "INVALID_STATUS_TRANSITION"`).
 
@@ -549,21 +561,30 @@ Any other transition (including repeated transitions to the same status, e.g. `a
 
 ### 4.11 Retrieve Impact Statistics
 - **`GET /api/v1/impact`**
-- **Purpose:** Aggregates impact strictly from `collection_records` (**only** successfully collected quantities are counted; `pending`, `approved`, or `cancelled` requests are excluded).
+- **Purpose:** Aggregates impact strictly from `collection_records` (**only** successfully collected quantities are counted; `pending`, `approved`, `rejected`, `cancelled` requests, cancelled donations, uncollected quantities, and forecast predictions are excluded).
+- **Headers (optional):** `X-Demo-User-Id` (`retailer` scoped to own store; `charity` scoped to own charity; `403 DEMO_ACCESS_DENIED` on cross-actor queries).
 - **Query Parameters (optional):**
   - `store_id` (string)
   - `charity_id` (string)
 - **Response (`200 OK`):**
 ```json
 {
-  "total_completed_collections": 3,
-  "total_units_rescued": 42,
-  "estimated_value_saved": 168.5,
+  "total_completed_collections": 2,
+  "total_units_rescued": 14,
+  "estimated_value_saved": 54.0,
   "active_stores_contributing": 2,
   "active_charities_served": 2,
   "by_category": [
-    { "category": "Dairy", "units_rescued": 24, "estimated_value_saved": 84.0 },
-    { "category": "Bakery", "units_rescued": 18, "estimated_value_saved": 84.5 }
+    { "category": "Bakery", "units_rescued": 10, "estimated_value_saved": 40.0 },
+    { "category": "Dairy", "units_rescued": 4, "estimated_value_saved": 14.0 }
+  ],
+  "by_store": [
+    { "store_id": "STORE-002", "store_name": "GreenGrocer North", "completed_collections": 1, "units_rescued": 10, "estimated_value_saved": 40.0 },
+    { "store_id": "STORE-001", "store_name": "FreshMart Central", "completed_collections": 1, "units_rescued": 4, "estimated_value_saved": 14.0 }
+  ],
+  "by_charity": [
+    { "charity_id": "CHARITY-001", "charity_name": "City Harvest Kitchen", "completed_collections": 1, "units_rescued": 10, "estimated_value_saved": 40.0 },
+    { "charity_id": "CHARITY-002", "charity_name": "Neighborhood Food Bridge", "completed_collections": 1, "units_rescued": 4, "estimated_value_saved": 14.0 }
   ]
 }
 ```
@@ -640,14 +661,27 @@ Backend routes depend only on clean Python service interfaces (`Protocol` classe
 - **Temporary MVP Fallback:** Pure fixture-based mock (`MockForecastProvider`, `model_version = "mock-fixture-v1"`). Performs zero statistical or demand calculations.
 
 ### 5.2 Charity Matching Service Interface (`CharityMatcherProvider`)
+- **Python Interface Location:** `backend/app/services/matching_provider.py`
+  ```python
+  class CharityMatcherProvider(Protocol):
+      @property
+      def model_version(self) -> str: ...
+
+      @property
+      def is_mock(self) -> bool: ...
+
+      def match(self, request: MatchRequestInput) -> CharityMatchOutput: ...
+  ```
 - **Input passed by backend (`MatchRequestInput`):**
   ```json
   {
     "donation": {
       "donation_id": 4,
       "store_id": "STORE-001",
+      "store_name": "FreshMart Central",
       "store_location": "Downtown District",
       "product_id": "PROD-101",
+      "product_name": "Greek Yogurt 500g",
       "category": "Dairy",
       "quantity_remaining": 15,
       "expiry_date": "2026-12-10",
@@ -677,5 +711,12 @@ Backend routes depend only on clean Python service interfaces (`Protocol` classe
     ]
   }
   ```
-- **Constraints:** `0.0 <= match_score <= 1.0`, sorted descending by `match_score`.
-- **Temporary MVP Fallback:** Lightweight category/location/urgency heuristic (`MockCharityMatcherProvider`, `model_version = "heuristic-mock-v1"`).
+- **Validation Constraints Enforced by Backend:**
+  - `0.0 <= match_score <= 1.0`
+  - Every `charity_id` must match an input charity with no duplicates.
+  - `model_version` must be a non-empty string.
+- **How Person 2 Connects Their Matcher:**
+  1. Implement a class satisfying `CharityMatcherProvider` (`model_version: str`, `is_mock: bool = False`, and `match(request: MatchRequestInput) -> CharityMatchOutput`).
+  2. Raise `MatchingProviderError` on matching/inference failures.
+  3. Update `get_charity_matcher_provider()` in `backend/app/services/matching_provider.py` to return Person 2's adapter (no route or DB changes required).
+- **Temporary MVP Fallback:** Pure fixture-based mock (`MockCharityMatcherProvider`, `model_version = "mock-fixture-v1"`, `is_mock = True`). Performs zero distance, suitability, or allocation calculations.
