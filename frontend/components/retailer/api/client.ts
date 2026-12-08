@@ -457,7 +457,9 @@ export async function fetchDonationsAndRequests(
 
     const listings: DonationListing[] = rawListings.map((row) => {
       const pickupWindow = String(row.pickup_window ?? "09:00-17:00");
-      const [start = "09:00", end = "17:00"] = pickupWindow.split("-");
+      const timeMatch = pickupWindow.match(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/);
+      const start = timeMatch ? timeMatch[1] : pickupWindow;
+      const end = timeMatch ? timeMatch[2] : "";
       const st = String(row.status ?? "available");
       return {
         id: String(row.id ?? ""),
@@ -541,6 +543,7 @@ export async function createDonationListing(
     store_id: payload.storeId,
     product_id: payload.sku,
     quantity_listed: payload.quantity,
+    expiry_date: payload.expiryDate,
     pickup_window: `${payload.expiryDate} ${payload.pickupWindowStart}-${payload.pickupWindowEnd}`,
     approved_by_user_id: "USER-RET-001",
   };
@@ -549,7 +552,7 @@ export async function createDonationListing(
   try {
     response = await fetch(buildUrl("/api/v1/donations"), {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...demoHeaders() },
+      headers: { "Content-Type": "application/json", ...demoHeaders(payload.storeId) },
       body: JSON.stringify(body),
     });
   } catch (error) {
