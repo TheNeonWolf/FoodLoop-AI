@@ -2,6 +2,8 @@
 // Reconcile exact field names against docs/API_CONTRACT.md once repository access is available.
 // Do not treat this file as a second API contract.
 
+export type OperatorRole = "retailer" | "caterer";
+
 export type DataMode = "mock" | "live";
 
 export type PreviewState = "default" | "loading" | "empty" | "error";
@@ -81,7 +83,9 @@ export interface ForecastPoint {
   projectedSurplus: number;
 }
 
-export type RecommendationAction = "donate" | "markdown" | "transfer";
+export type RecommendationAction = "donate" | "markdown" | "monitor";
+
+export type RiskLevel = "high" | "medium" | "low";
 
 export interface SurplusRecommendation {
   id: string;
@@ -90,15 +94,27 @@ export interface SurplusRecommendation {
   category: string;
   batchCode: string;
   expiryDate?: string;
+  projectedDemandQty?: number;
   projectedSurplusQty: number;
   unit: string;
   hoursToExpiry: number;
+  riskLevel?: RiskLevel;
   recommendedAction: RecommendationAction;
   confidence: number;
   estimatedWasteKg: number;
   estimatedValue: number;
   rationale: string;
   status: "pending" | "accepted" | "dismissed";
+}
+
+export interface PurchasingRecommendation {
+  id: string;
+  sku: string;
+  productName: string;
+  currentStock: number;
+  projectedDemand: number;
+  suggestedAdjustment: string;
+  rationale: string;
 }
 
 export interface DonationListing {
@@ -157,4 +173,22 @@ export interface ForecastsAndSurplusResponse {
 export interface DonationsAndRequestsResponse {
   listings: DonationListing[];
   requests: DonationRequest[];
+}
+
+export interface CharityMatchCandidate {
+  charityId: string;
+  charityName: string;
+  location: string;
+  acceptedCategories: string[];
+  matchScore: number;
+  matchReasons: string[];
+  distanceLabel?: string;
+  capacityFit?: string;
+}
+
+export interface CharityMatchesResponse {
+  donationId?: number;
+  modelVersion: string;
+  isMock: boolean;
+  matches: CharityMatchCandidate[];
 }

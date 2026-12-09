@@ -29,7 +29,16 @@ describe("ForecastsSurplusView", () => {
 
     await user.click(screen.getByRole("button", { name: /run forecast/i }));
     expect(
-      await screen.findByText(/generated 3 surplus predictions/i)
+      await screen.findByText(/generated 4 surplus predictions/i)
+    ).toBeInTheDocument();
+
+    expect(
+      screen.getByText(/food safety verification required/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        name: /purchasing & production recommendations/i,
+      })
     ).toBeInTheDocument();
 
     const createOfferButtons = screen.getAllByRole("button", {

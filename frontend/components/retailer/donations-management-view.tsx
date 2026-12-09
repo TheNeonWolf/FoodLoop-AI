@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, Clock, Plus, Truck, X } from "lucide-react";
+import { Check, Clock, Plus, ShieldAlert, Truck, X } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -316,6 +317,15 @@ export function DonationsManagementView() {
           {liveNotice}
         </div>
       )}
+
+      <Alert variant="warning">
+        <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+        <AlertTitle>Human food-safety check required</AlertTitle>
+        <AlertDescription>
+          Staff must verify packaging integrity, storage temperature, and food
+          safety before publishing a donation or releasing stock for pickup.
+        </AlertDescription>
+      </Alert>
 
       {isEmptyDataset ? (
         <RetailerEmptyState

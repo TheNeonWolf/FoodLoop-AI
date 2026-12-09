@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeftRight, CheckCircle2, HandHeart, Play, Tag } from "lucide-react";
+import { CheckCircle2, Eye, HandHeart, Play, ShieldAlert, Tag } from "lucide-react";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,9 +19,11 @@ import {
   fetchForecastsAndSurplus,
   runForecasts,
 } from "./api/client";
+import { getMockPurchasingRecommendations } from "./api/mock-data";
 import type {
   ForecastPoint,
   RecommendationAction,
+  RiskLevel,
   SurplusRecommendation,
 } from "./api/types";
 import { ForecastChart } from "./forecast-chart";
@@ -39,8 +42,8 @@ function actionLabel(action: RecommendationAction): string {
       return "Donate";
     case "markdown":
       return "Markdown";
-    case "transfer":
-      return "Transfer";
+    case "monitor":
+      return "Monitor";
   }
 }
 
@@ -50,8 +53,19 @@ function actionBadgeVariant(action: RecommendationAction) {
       return "success" as const;
     case "markdown":
       return "warning" as const;
-    case "transfer":
+    case "monitor":
       return "info" as const;
+  }
+}
+
+function riskBadgeVariant(risk: RiskLevel) {
+  switch (risk) {
+    case "high":
+      return "destructive" as const;
+    case "medium":
+      return "warning" as const;
+    case "low":
+      return "secondary" as const;
   }
 }
 
@@ -129,6 +143,11 @@ export function ForecastsSurplusView() {
   const totalWastePreventableKg = resolvedRecommendations
     .filter((rec) => rec.status !== "dismissed")
     .reduce((acc, rec) => acc + rec.estimatedWasteKg, 0);
+
+  const purchasingRecommendations = useMemo(
+    () => getMockPurchasingRecommendations(activeStore.id),
+    [activeStore.id]
+  );
 
   const handleRunForecast = async () => {
     setRunningForecast(true);
@@ -330,6 +349,16 @@ export function ForecastsSurplusView() {
         </div>
       )}
 
+      <Alert variant="warning">
+        <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+        <AlertTitle>Food safety verification required</AlertTitle>
+        <AlertDescription>
+          Demand and surplus numbers are planning estimates only. Store staff
+          must physically inspect product condition, storage temperature, and
+          food safety before approving any donation listing.
+        </AlertDescription>
+      </Alert>
+
       {/* Summary metrics */}
       <div className="grid gap-3 sm:grid-cols-3">
         <Card>
@@ -393,7 +422,7 @@ export function ForecastsSurplusView() {
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter recommendations by action">
-            {(["all", "donate", "markdown", "transfer"] as const).map(
+            {(["all", "donate", "markdown", "monitor"] as const).map(
               (filterKey) => (
                 <Button
                   key={filterKey}
@@ -417,6 +446,11 @@ export function ForecastsSurplusView() {
                     <Badge variant={actionBadgeVariant(rec.recommendedAction)}>
                       {actionLabel(rec.recommendedAction)}
                     </Badge>
+                    {rec.riskLevel && (
+                      <Badge variant={riskBadgeVariant(rec.riskLevel)}>
+                        {rec.riskLevel} risk
+                      </Badge>
+                    )}
                     <span className="font-mono text-xs text-muted-foreground">
                       {rec.sku} · {rec.batchCode}
                     </span>
@@ -444,6 +478,14 @@ export function ForecastsSurplusView() {
                     {rec.rationale}
                   </p>
                   <div className="flex flex-wrap gap-4 pt-1 text-xs text-muted-foreground">
+                    {rec.projectedDemandQty !== undefined && (
+                      <span>
+                        Predicted demand:{" "}
+                        <strong className="font-mono text-foreground">
+                          {rec.projectedDemandQty} {rec.unit}
+                        </strong>
+                      </span>
+                    )}
                     <span>
                       Expires in{" "}
                       <strong className="font-mono text-foreground">
@@ -478,8 +520,8 @@ export function ForecastsSurplusView() {
                         {rec.recommendedAction === "markdown" && (
                           <Tag className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        {rec.recommendedAction === "transfer" && (
-                          <ArrowLeftRight
+                        {rec.recommendedAction === "monitor" && (
+                          <Eye
                             className="h-3.5 w-3.5"
                             aria-hidden="true"
                           />
@@ -511,6 +553,52 @@ export function ForecastsSurplusView() {
           ))}
         </div>
       </section>
+
+      {/* Purchasing & production recommendations panel (Team Proposal) */}
+      {purchasingRecommendations.length > 0 && (
+        <section
+          aria-label="Purchasing and production recommendations"
+          className="space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold text-foreground">
+                Purchasing &amp; production recommendations
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Advisory replenishment adjustments comparing current stock against
+                forecasted demand (preview until added to API_CONTRACT.md).
+              </p>
+            </div>
+            <Badge variant="warning">Preview data</Badge>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            {purchasingRecommendations.map((item) => (
+              <Card key={item.id}>
+                <CardContent className="p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {item.sku}
+                    </span>
+                    <Badge variant="outline">
+                      Stock {item.currentStock} · Demand {item.projectedDemand}
+                    </Badge>
+                  </div>
+                  <p className="text-sm font-semibold text-foreground">
+                    {item.productName}
+                  </p>
+                  <p className="text-xs font-medium text-primary">
+                    {item.suggestedAdjustment}
+                  </p>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {item.rationale}
+                  </p>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

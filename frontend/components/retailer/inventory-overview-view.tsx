@@ -464,6 +464,7 @@ export function InventoryOverviewView() {
                       <TableHead>Product</TableHead>
                       <TableHead>Batch</TableHead>
                       <TableHead>Category</TableHead>
+                      <TableHead className="text-right">Unit price</TableHead>
                       <TableHead className="text-right">On hand</TableHead>
                       <TableHead>Shelf life</TableHead>
                       <TableHead>Storage</TableHead>
@@ -491,6 +492,9 @@ export function InventoryOverviewView() {
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {item.category}
+                        </TableCell>
+                        <TableCell className="text-right font-mono tabular-nums text-xs">
+                          ${item.unitCost.toFixed(2)}
                         </TableCell>
                         <TableCell className="text-right font-mono tabular-nums font-semibold">
                           {item.quantity}{" "}
@@ -552,7 +556,8 @@ export function InventoryOverviewView() {
                         On hand:{" "}
                         <strong className="font-mono text-foreground">
                           {item.quantity} {item.unit}
-                        </strong>
+                        </strong>{" "}
+                        · ${item.unitCost.toFixed(2)}
                       </span>
                       <span className="font-mono">
                         {item.hoursToExpiry}h left ({item.expiryDate})

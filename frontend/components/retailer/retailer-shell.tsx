@@ -4,21 +4,22 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BarChart3,
+  Bell,
   Boxes,
-  Compass,
   FlaskConical,
   HandHeart,
+  HelpCircle,
+  LayoutDashboard,
   Menu,
-  Store,
-  TrendingDown,
+  Search,
+  Settings,
   Upload,
   X,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { MOCK_DATA_BANNER_TEXT } from "./api/mock-data";
-import type { DataMode, PreviewState } from "./api/types";
+import { getMockRequests, MOCK_DATA_BANNER_TEXT } from "./api/mock-data";
 import { useRetailer } from "./retailer-context";
 
 interface NavItem {
@@ -28,30 +29,26 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { href: "/retailer", label: "Demo entry", icon: Compass },
-  { href: "/retailer/upload", label: "Inventory upload", icon: Upload },
-  { href: "/retailer/inventory", label: "Inventory overview", icon: Boxes },
-  {
-    href: "/retailer/forecasts",
-    label: "Forecasts & surplus",
-    icon: TrendingDown,
-  },
-  {
-    href: "/retailer/donations",
-    label: "Donations & requests",
-    icon: HandHeart,
-  },
+  { href: "/retailer", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/retailer/inventory", label: "Inventory Table", icon: Boxes },
+  { href: "/retailer/upload", label: "Import Workbook", icon: Upload },
+  { href: "/retailer/donations", label: "Donation Requests", icon: HandHeart },
+  { href: "/retailer/forecasts", label: "Impact", icon: BarChart3 },
 ];
+
+const THIN_SCROLLBAR =
+  "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-200 hover:[&::-webkit-scrollbar-thumb]:bg-slate-300";
 
 export function RetailerShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const {
     activeStore,
+    operatorRole,
+    globalSearch,
+    setGlobalSearch,
     dataMode,
-    setDataMode,
-    previewState,
-    setPreviewState,
+    requestOverrides,
   } = useRetailer();
 
   useEffect(() => {
@@ -69,96 +66,134 @@ export function RetailerShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileMenuOpen]);
 
-  const navContent = (
-    <div className="flex h-full flex-col justify-between p-4">
-      <div className="space-y-6">
-        <div className="flex items-center justify-between px-2">
-          <Link
-            href="/retailer"
-            className="flex items-center gap-2.5 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
-          >
-            <span className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground font-semibold text-sm">
-              SL
-            </span>
-            <div>
-              <span className="block text-sm font-semibold leading-none">
-                ShelfLine
-              </span>
-              <span className="block text-xs text-muted-foreground mt-0.5">
-                Retailer console
-              </span>
-            </div>
-          </Link>
-        </div>
+  const pendingRequestCount =
+    dataMode === "mock"
+      ? getMockRequests(activeStore.id).filter(
+          (req) => (requestOverrides[req.id]?.status ?? req.status) === "pending"
+        ).length
+      : 0;
 
-        <nav aria-label="Retailer navigation" className="space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive =
-              item.href === "/retailer"
-                ? pathname === "/retailer"
-                : pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={isActive ? "page" : undefined}
-                className={cn(
-                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                  isActive
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                )}
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-      </div>
-
-      <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2 text-xs">
-        <div className="flex items-center gap-2 font-medium text-foreground">
-          <Store className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          <span className="truncate">{activeStore.name}</span>
-        </div>
-        <p className="text-muted-foreground">
-          Store <span className="font-mono">{activeStore.code}</span> ·{" "}
-          {activeStore.managerName}
-        </p>
-        <p className="text-[11px] text-muted-foreground leading-relaxed border-t border-border pt-2">
-          Design prototype wired for future{" "}
-          <code className="font-mono text-foreground">/api/v1</code> backend.
-        </p>
-      </div>
-    </div>
-  );
+  const isDashboard = pathname === "/retailer";
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="flex min-h-screen flex-col bg-[#F5F6F8] text-slate-900 lg:h-screen lg:w-screen lg:overflow-hidden">
       <a
         href="#retailer-main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-[#D9410C] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
       >
         Skip to main content
       </a>
 
-      {/* Desktop fixed sidebar */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64 lg:border-r lg:border-border lg:bg-card">
-        {navContent}
-      </aside>
+      {/* Top Bar: fixed h-14 on desktop */}
+      <header className="shrink-0 border-b border-slate-200/80 bg-white">
+        <div className="mx-auto flex h-auto max-w-[1560px] flex-wrap items-center justify-between gap-3 px-4 py-2 lg:h-14 lg:flex-nowrap lg:py-0">
+          {/* Left: FoodLoop AI Logo + Mobile Menu */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <Button
+              variant="outline"
+              size="icon"
+              className="lg:hidden rounded-xl border-slate-200"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen(true)}
+            >
+              <Menu className="h-4 w-4" />
+            </Button>
+            <Link
+              href="/retailer"
+              className="flex items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9410C]"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#D9410C] text-white font-semibold text-xs">
+                FL
+              </span>
+              <div className="leading-tight">
+                <span className="block text-sm font-semibold tracking-tight text-slate-900">
+                  FoodLoop <span className="text-[#D9410C]">AI</span>
+                </span>
+                <span className="block text-[11px] text-slate-500">
+                  {operatorRole === "caterer"
+                    ? "Caterer Surplus Console"
+                    : "Retailer Surplus Console"}
+                </span>
+              </div>
+            </Link>
+          </div>
+
+          {/* Center: Longer Global Search Pill */}
+          <div className="order-3 flex w-full items-center md:order-2 md:flex-1 md:max-w-2xl md:px-4">
+            <div className="relative w-full">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-2.5 h-3.5 w-3.5 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Search batch ID, product, or category"
+                placeholder="Search batch or product"
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                className="h-8 w-full rounded-full border border-slate-200 bg-[#F5F6F8] pl-9 pr-4 text-xs text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#D9410C] focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Right: Upload button directly left of Notification Bell */}
+          <div className="order-2 flex items-center gap-2.5 md:order-3 shrink-0">
+            <Link
+              href="/retailer/upload"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#D9410C] px-3.5 text-xs font-semibold text-white transition-[background-color,transform] hover:bg-[#B83609] active:scale-[0.98]"
+            >
+              <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Upload .xlsx/.csv</span>
+            </Link>
+
+            <Link
+              href="/retailer/donations"
+              aria-label={`Incoming charity donation requests (${pendingRequestCount} pending)`}
+              className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:border-[#D9410C]/40 hover:text-[#D9410C]"
+            >
+              <Bell className="h-4 w-4" aria-hidden="true" />
+              {pendingRequestCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-2.5 w-2.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#FF5A1F] opacity-75" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#D9410C]" />
+                </span>
+              )}
+            </Link>
+          </div>
+        </div>
+
+        {dataMode === "mock" && (
+          <div
+            role="note"
+            className="border-t border-amber-200/80 bg-amber-50/90 px-4 py-1"
+          >
+            <div className="mx-auto flex max-w-[1560px] items-center justify-between gap-2 text-[11px] text-amber-900">
+              <span className="flex items-center gap-1.5 font-medium">
+                <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{MOCK_DATA_BANNER_TEXT}</span>
+              </span>
+              <span className="hidden sm:inline font-mono text-[11px] text-amber-800">
+                Mock Preview Port · {activeStore.code}
+              </span>
+            </div>
+          </div>
+        )}
+      </header>
 
       {/* Mobile slide-over drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div
-            className="fixed inset-0 bg-foreground/40"
+            className="fixed inset-0 bg-slate-900/40"
             onClick={() => setMobileMenuOpen(false)}
             aria-hidden="true"
           />
-          <aside className="fixed inset-y-0 left-0 z-50 w-72 border-r border-border bg-card shadow-xl">
-            <div className="flex justify-end p-2">
+          <aside className="fixed inset-y-0 left-0 z-50 w-64 border-r border-slate-200 bg-white p-4 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <span className="text-sm font-semibold text-slate-900">
+                FoodLoop <span className="text-[#D9410C]">AI</span>
+              </span>
               <Button
                 variant="ghost"
                 size="icon"
@@ -168,93 +203,103 @@ export function RetailerShell({ children }: { children: React.ReactNode }) {
                 <X className="h-4 w-4" />
               </Button>
             </div>
-            <div className="h-[calc(100%-3rem)]">{navContent}</div>
+            <nav aria-label="Mobile retailer navigation" className="space-y-1">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive =
+                  item.href === "/retailer"
+                    ? pathname === "/retailer"
+                    : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={cn(
+                      "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors",
+                      isActive
+                        ? "bg-[#FF5A1F]/10 text-[#D9410C]"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
           </aside>
         </div>
       )}
 
-      {/* Main workspace column */}
-      <div className="lg:pl-64 flex min-h-screen flex-col">
-        <header className="sticky top-0 z-20 border-b border-border bg-card/95 backdrop-blur-sm">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-            <div className="flex items-center gap-2.5">
-              <Button
-                variant="outline"
-                size="icon"
-                className="lg:hidden"
-                aria-label="Open navigation menu"
-                aria-expanded={mobileMenuOpen}
-                onClick={() => setMobileMenuOpen(true)}
-              >
-                <Menu className="h-4 w-4" />
-              </Button>
-              <div className="flex items-center gap-2">
-                <Badge variant="outline" className="font-mono text-xs">
-                  {activeStore.code}
-                </Badge>
-                <span className="text-sm font-medium text-foreground truncate max-w-[200px] sm:max-w-none">
-                  {activeStore.name}
-                </span>
-              </div>
-            </div>
+      {/* Main Workspace Area: locked 100vh on desktop with internal scrolling */}
+      <div className="mx-auto flex w-full max-w-[1560px] flex-1 min-h-0 gap-3.5 p-3.5 lg:overflow-hidden">
+        {/* Vertically Centered Left 5-Icon Rail + Bottom Utility Pill */}
+        <aside className="hidden lg:flex lg:h-full lg:w-14 lg:shrink-0 lg:flex-col lg:items-center lg:justify-between lg:gap-3 lg:py-2">
+          {/* Top spacer balances the bottom 2-icon pill */}
+          <div className="h-12 shrink-0" aria-hidden="true" />
 
-            {/* Prototype controls: Data source & UI State inspector */}
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="sr-only" htmlFor="retailer-data-mode">
-                Data source mode
-              </label>
-              <select
-                id="retailer-data-mode"
-                aria-label="Data source mode"
-                value={dataMode}
-                onChange={(e) => setDataMode(e.target.value as DataMode)}
-                className="h-8 rounded-md border border-input bg-card px-2.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <option value="mock">Source: Mock data</option>
-                <option value="live">Source: Live /api/v1</option>
-              </select>
+          <nav
+            aria-label="Retailer navigation"
+            className="flex flex-1 max-h-[380px] min-h-0 flex-col items-center justify-between gap-2 rounded-full border border-slate-200/80 bg-white px-2 py-3 shadow-sm"
+          >
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive =
+                item.href === "/retailer"
+                  ? pathname === "/retailer"
+                  : pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-current={isActive ? "page" : undefined}
+                  className={cn(
+                    "flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors",
+                    isActive
+                      ? "bg-[#D9410C] text-white"
+                      : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                  )}
+                >
+                  <Icon className="h-4 w-4" aria-hidden="true" />
+                </Link>
+              );
+            })}
+          </nav>
 
-              <label className="sr-only" htmlFor="retailer-preview-state">
-                Preview UI state
-              </label>
-              <select
-                id="retailer-preview-state"
-                aria-label="Preview UI state"
-                value={previewState}
-                onChange={(e) =>
-                  setPreviewState(e.target.value as PreviewState)
-                }
-                className="h-8 rounded-md border border-input bg-card px-2.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <option value="default">State: Default</option>
-                <option value="loading">State: Loading</option>
-                <option value="empty">State: Empty</option>
-                <option value="error">State: Error</option>
-              </select>
-            </div>
-          </div>
-
-          {dataMode === "mock" && (
-            <div
-              role="note"
-              className="border-t border-amber-200 bg-urgency-soon-bg/70 px-4 py-1.5 sm:px-6"
+          {/* Secondary 2-icon utility pill pinned to bottom */}
+          <div
+            aria-label="Workspace utilities"
+            className="shrink-0 flex flex-col items-center gap-1.5 rounded-full border border-slate-200/80 bg-white p-2 shadow-sm"
+          >
+            <Link
+              href="/retailer/upload"
+              title="Import settings"
+              aria-label="Import settings"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
             >
-              <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 text-xs text-urgency-soon">
-                <span className="flex items-center gap-2 font-medium">
-                  <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{MOCK_DATA_BANNER_TEXT}</span>
-                </span>
-                <span className="hidden sm:inline font-mono text-[11px]">
-                  NEXT_PUBLIC_API_BASE_URL
-                </span>
-              </div>
-            </div>
-          )}
-        </header>
+              <Settings className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <Link
+              href="/retailer"
+              title="FoodLoop AI help"
+              aria-label="FoodLoop AI help"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            >
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
+        </aside>
 
         <main
           id="retailer-main-content"
-          className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8"
+          className={cn(
+            "min-w-0 flex-1 min-h-0",
+            isDashboard
+              ? "lg:overflow-hidden"
+              : `lg:overflow-y-auto lg:pr-1 ${THIN_SCROLLBAR}`
+          )}
         >
           {children}
         </main>

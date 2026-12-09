@@ -1,12 +1,13 @@
 "use client";
 
-import React, { createContext, useContext, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { DEMO_STORES } from "./api/mock-data";
 import type {
   DataMode,
   DonationListing,
   DonationRequest,
   InventoryImportSummary,
+  OperatorRole,
   PreviewState,
   RetailerStore,
   SurplusRecommendation,
@@ -16,6 +17,10 @@ interface RetailerContextValue {
   stores: RetailerStore[];
   activeStore: RetailerStore;
   setActiveStoreId: (storeId: string) => void;
+  operatorRole: OperatorRole;
+  setOperatorRole: (role: OperatorRole) => void;
+  globalSearch: string;
+  setGlobalSearch: (query: string) => void;
   dataMode: DataMode;
   setDataMode: (mode: DataMode) => void;
   previewState: PreviewState;
@@ -63,9 +68,21 @@ export function RetailerProvider({
   const [activeStoreId, setActiveStoreId] = useState<string>(
     initialStoreId ?? DEMO_STORES[0].id
   );
+  const [operatorRole, setOperatorRole] = useState<OperatorRole>("retailer");
+  const [globalSearch, setGlobalSearch] = useState<string>("");
   const [dataMode, setDataMode] = useState<DataMode>(
     initialMode ?? getDefaultDataMode()
   );
+
+  useEffect(() => {
+    if (
+      !initialMode &&
+      typeof window !== "undefined" &&
+      window.location.port === "3011"
+    ) {
+      setDataMode("mock");
+    }
+  }, [initialMode]);
   const [previewState, setPreviewState] = useState<PreviewState>("default");
   const [lastImportSummary, setLastImportSummary] =
     useState<InventoryImportSummary | null>(null);
@@ -97,6 +114,10 @@ export function RetailerProvider({
       stores: DEMO_STORES,
       activeStore,
       setActiveStoreId,
+      operatorRole,
+      setOperatorRole,
+      globalSearch,
+      setGlobalSearch,
       dataMode,
       setDataMode,
       previewState,
@@ -128,6 +149,8 @@ export function RetailerProvider({
     }),
     [
       activeStore,
+      operatorRole,
+      globalSearch,
       dataMode,
       previewState,
       lastImportSummary,

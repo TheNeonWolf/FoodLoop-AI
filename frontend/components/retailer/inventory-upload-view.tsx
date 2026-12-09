@@ -82,6 +82,8 @@ export function InventoryUploadView() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewHeaders, setPreviewHeaders] = useState<string[]>([]);
+  const [previewRows, setPreviewRows] = useState<string[][]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [simulateErrors, setSimulateErrors] = useState(false);
@@ -127,6 +129,8 @@ export function InventoryUploadView() {
 
   const handleFilePicked = (file: File | null) => {
     setUploadError(null);
+    setPreviewHeaders([]);
+    setPreviewRows([]);
     if (!file) return;
     const validationProblem = validateSelectedFile(file);
     if (validationProblem) {
@@ -136,6 +140,30 @@ export function InventoryUploadView() {
     }
     setFileError(null);
     setSelectedFile(file);
+
+    if (
+      file.name.toLowerCase().endsWith(".csv") &&
+      typeof file.text === "function"
+    ) {
+      file
+        .text()
+        .then((text) => {
+          const lines = text
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          if (lines.length > 0) {
+            setPreviewHeaders(lines[0].split(",").map((c) => c.trim()));
+            setPreviewRows(
+              lines.slice(1, 6).map((row) => row.split(",").map((c) => c.trim()))
+            );
+          }
+        })
+        .catch(() => {
+          setPreviewHeaders([]);
+          setPreviewRows([]);
+        });
+    }
   };
 
   const handleUploadSubmit = async () => {
@@ -181,6 +209,8 @@ export function InventoryUploadView() {
 
   const handleReset = () => {
     setSelectedFile(null);
+    setPreviewHeaders([]);
+    setPreviewRows([]);
     setFileError(null);
     setUploadError(null);
     setSummary(null);
@@ -306,6 +336,38 @@ export function InventoryUploadView() {
                   <AlertTitle>Invalid file</AlertTitle>
                   <AlertDescription>{fileError}</AlertDescription>
                 </Alert>
+              )}
+
+              {previewHeaders.length > 0 && previewRows.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-foreground">
+                    Row preview (first {previewRows.length} rows)
+                  </p>
+                  <div className="rounded-md border border-border overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          {previewHeaders.map((header, idx) => (
+                            <TableHead key={`${header}-${idx}`} className="font-mono text-[11px]">
+                              {header}
+                            </TableHead>
+                          ))}
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {previewRows.map((row, rIdx) => (
+                          <TableRow key={rIdx}>
+                            {previewHeaders.map((_, cIdx) => (
+                              <TableCell key={cIdx} className="font-mono text-xs py-2">
+                                {row[cIdx] ?? ""}
+                              </TableCell>
+                            ))}
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
               )}
 
               {dataMode === "mock" && (

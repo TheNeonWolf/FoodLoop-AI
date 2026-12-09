@@ -1,10 +1,12 @@
 import type {
+  CharityMatchCandidate,
   DonationListing,
   DonationRequest,
   ForecastPoint,
   ImportValidationError,
   InventoryImportSummary,
   InventoryItem,
+  PurchasingRecommendation,
   RetailerStore,
   SurplusRecommendation,
 } from "./types";
@@ -215,9 +217,11 @@ const STORE_RECOMMENDATIONS: Record<string, SurplusRecommendation[]> = {
       productName: "Greek Yogurt 500g",
       category: "Dairy",
       batchCode: "BATCH-2026-01",
+      projectedDemandQty: 27,
       projectedSurplusQty: 18,
       unit: "units",
       hoursToExpiry: 72,
+      riskLevel: "high",
       recommendedAction: "donate",
       confidence: 0.82,
       estimatedWasteKg: 9.0,
@@ -232,9 +236,11 @@ const STORE_RECOMMENDATIONS: Record<string, SurplusRecommendation[]> = {
       productName: "Sourdough Country Loaf",
       category: "Bakery",
       batchCode: "BATCH-2026-03",
+      projectedDemandQty: 10,
       projectedSurplusQty: 18,
       unit: "units",
       hoursToExpiry: 19,
+      riskLevel: "high",
       recommendedAction: "donate",
       confidence: 0.89,
       estimatedWasteKg: 13.5,
@@ -249,15 +255,36 @@ const STORE_RECOMMENDATIONS: Record<string, SurplusRecommendation[]> = {
       productName: "Whole Pasture Milk 1L",
       category: "Dairy",
       batchCode: "BATCH-2026-02",
+      projectedDemandQty: 26,
       projectedSurplusQty: 16,
       unit: "units",
       hoursToExpiry: 16,
+      riskLevel: "medium",
       recommendedAction: "markdown",
       confidence: 0.84,
       estimatedWasteKg: 16.0,
       estimatedValue: 45.6,
       rationale:
         "Evening markdown historically clears chilled dairy before closing cutoff.",
+      status: "pending",
+    },
+    {
+      id: "13",
+      sku: "PROD-410",
+      productName: "Honeycrisp Apples 2kg",
+      category: "Produce",
+      batchCode: "BATCH-2026-05",
+      projectedDemandQty: 32,
+      projectedSurplusQty: 3,
+      unit: "units",
+      hoursToExpiry: 176,
+      riskLevel: "low",
+      recommendedAction: "monitor",
+      confidence: 0.79,
+      estimatedWasteKg: 1.5,
+      estimatedValue: 16.5,
+      rationale:
+        "Low expiry risk; normal weekend sell-through is expected to clear remaining stock.",
       status: "pending",
     },
   ],
@@ -268,9 +295,11 @@ const STORE_RECOMMENDATIONS: Record<string, SurplusRecommendation[]> = {
       productName: "Romaine Hearts 3-Pack",
       category: "Produce",
       batchCode: "BATCH-2026-11",
+      projectedDemandQty: 40,
       projectedSurplusQty: 55,
       unit: "units",
       hoursToExpiry: 14,
+      riskLevel: "high",
       recommendedAction: "donate",
       confidence: 0.91,
       estimatedWasteKg: 27.5,
@@ -278,6 +307,56 @@ const STORE_RECOMMENDATIONS: Record<string, SurplusRecommendation[]> = {
       rationale:
         "Chilled capacity over-allocated; 55 packs exceed projected morning demand.",
       status: "pending",
+    },
+  ],
+  "STORE-EMPTY": [],
+};
+
+const STORE_PURCHASING_RECOMMENDATIONS: Record<
+  string,
+  PurchasingRecommendation[]
+> = {
+  "STORE-001": [
+    {
+      id: "pur-1",
+      sku: "PROD-204",
+      productName: "Sourdough Country Loaf",
+      currentStock: 28,
+      projectedDemand: 10,
+      suggestedAdjustment: "Reduce next bake/order by 35%",
+      rationale:
+        "Tuesday bake volume consistently exceeded 3-day sell-through by 15–18 loaves.",
+    },
+    {
+      id: "pur-2",
+      sku: "PROD-101",
+      productName: "Greek Yogurt 500g",
+      currentStock: 45,
+      projectedDemand: 27,
+      suggestedAdjustment: "Pause next replenishment cycle",
+      rationale:
+        "Current on-hand stock covers 5 days of projected demand.",
+    },
+    {
+      id: "pur-3",
+      sku: "PROD-410",
+      productName: "Honeycrisp Apples 2kg",
+      currentStock: 35,
+      projectedDemand: 32,
+      suggestedAdjustment: "Keep current order par",
+      rationale:
+        "Stock and projected demand are balanced within 10%.",
+    },
+  ],
+  "STORE-002": [
+    {
+      id: "pur-201",
+      sku: "PROD-901",
+      productName: "Romaine Hearts 3-Pack",
+      currentStock: 95,
+      projectedDemand: 40,
+      suggestedAdjustment: "Reduce next order by 45%",
+      rationale: "Chilled produce intake exceeded weekly demand.",
     },
   ],
   "STORE-EMPTY": [],
@@ -394,6 +473,47 @@ export function getMockForecasts(
 
 export function getMockRecommendations(storeId: string): SurplusRecommendation[] {
   return (STORE_RECOMMENDATIONS[storeId] ?? []).map((rec) => ({ ...rec }));
+}
+
+export function getMockPurchasingRecommendations(
+  storeId: string
+): PurchasingRecommendation[] {
+  return (STORE_PURCHASING_RECOMMENDATIONS[storeId] ?? []).map((rec) => ({
+    ...rec,
+  }));
+}
+
+export function getMockCharityMatches(storeId: string): CharityMatchCandidate[] {
+  if (storeId === "STORE-EMPTY") return [];
+  return [
+    {
+      charityId: "CHARITY-001",
+      charityName: "City Harvest Kitchen",
+      location: "Downtown District",
+      acceptedCategories: ["Dairy", "Produce", "Bakery", "Prepared Meals"],
+      matchScore: 0.94,
+      matchReasons: [
+        "Accepts chilled & ambient food",
+        "Within 1.8 km pickup radius",
+        "Refrigerated van available 09:00–17:00",
+      ],
+      distanceLabel: "1.8 km",
+      capacityFit: "High fit (up to 60 units)",
+    },
+    {
+      charityId: "CHARITY-002",
+      charityName: "Neighborhood Food Bridge",
+      location: "Midtown East",
+      acceptedCategories: ["Dairy", "Produce", "Bakery"],
+      matchScore: 0.87,
+      matchReasons: [
+        "Category accepted by charity",
+        "Same-day afternoon pickup window",
+      ],
+      distanceLabel: "3.2 km",
+      capacityFit: "Good fit (up to 35 units)",
+    },
+  ];
 }
 
 export function getMockListings(storeId: string): DonationListing[] {

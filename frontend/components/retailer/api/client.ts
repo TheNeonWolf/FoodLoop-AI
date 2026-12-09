@@ -1,4 +1,5 @@
 import {
+  getMockCharityMatches,
   getMockForecasts,
   getMockInventory,
   getMockListings,
@@ -7,6 +8,7 @@ import {
   simulateMockInventoryImport,
 } from "./mock-data";
 import type {
+  CharityMatchesResponse,
   CreateDonationPayload,
   DataMode,
   DonationListing,
@@ -344,10 +346,13 @@ export async function fetchForecastsAndSurplus(
         category: "Perishables",
         batchCode: String(item.batch_id ?? ""),
         expiryDate: item.expiry_date ? String(item.expiry_date) : undefined,
+        projectedDemandQty: Math.max(0, stock - surplus),
         projectedSurplusQty: surplus,
         unit: "units",
         hoursToExpiry: Math.max(12, horizon * 24),
-        recommendedAction: surplus > 0 ? "donate" : "markdown",
+        riskLevel: surplus >= 15 ? "high" : surplus > 0 ? "medium" : "low",
+        recommendedAction:
+          surplus >= 15 ? "donate" : surplus > 0 ? "markdown" : "monitor",
         confidence: Number(item.confidence_score ?? 0.75),
         estimatedWasteKg: Number((surplus * 0.5).toFixed(1)),
         estimatedValue: Number((surplus * 3.5).toFixed(2)),
@@ -697,4 +702,63 @@ export async function updateDonationListingStatus(
     return { id: donationId, status };
   }
   return { id: donationId, status };
+}
+
+export async function fetchCharityMatches(
+  donationId: number | undefined,
+  storeId: string,
+  mode: DataMode
+): Promise<CharityMatchesResponse> {
+  if (mode === "mock" || !donationId) {
+    return {
+      donationId,
+      modelVersion: "heuristic-mock-v1",
+      isMock: true,
+      matches: getMockCharityMatches(storeId),
+    };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(
+      buildUrl(`/api/v1/matches?donation_id=${donationId}&limit=5`),
+      { headers: demoHeaders(storeId) }
+    );
+  } catch (error) {
+    throw new ApiClientError(
+      "Unable to reach GET /api/v1/matches.",
+      0,
+      error instanceof Error ? error.message : undefined
+    );
+  }
+
+  if (!response.ok) {
+    throw new ApiClientError(
+      `Failed to load charity matches (HTTP ${response.status}).`,
+      response.status
+    );
+  }
+
+  const data = (await parseJsonSafe(response)) as Record<string, unknown> | null;
+  const rawMatches = Array.isArray(data?.matches)
+    ? (data.matches as Record<string, unknown>[])
+    : [];
+
+  return {
+    donationId: Number(data?.donation_id ?? donationId),
+    modelVersion: String(data?.model_version ?? "mock-fixture-v1"),
+    isMock: Boolean(data?.is_mock ?? true),
+    matches: rawMatches.map((m) => ({
+      charityId: String(m.charity_id ?? ""),
+      charityName: String(m.charity_name ?? ""),
+      location: String(m.location ?? ""),
+      acceptedCategories: Array.isArray(m.accepted_categories)
+        ? m.accepted_categories.map(String)
+        : [],
+      matchScore: Number(m.match_score ?? 0),
+      matchReasons: Array.isArray(m.match_reasons)
+        ? m.match_reasons.map(String)
+        : [],
+    })),
+  };
 }
