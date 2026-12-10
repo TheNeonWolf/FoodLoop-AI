@@ -74,5 +74,6 @@ class MockForecastProvider:
 
 
 def get_forecast_provider() -> ForecastProvider:
-    """Return the active ForecastProvider instance (mock fixture by default)."""
-    return MockForecastProvider()
+    from app.services.real_forecast_provider import RealForecastProvider
+
+    return RealForecastProvider()
