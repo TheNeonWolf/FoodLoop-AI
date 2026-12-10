@@ -54,7 +54,6 @@ export function DonationMarketplace() {
           <option>Prepared Meals</option>
         </select>
       </div>
-
       {loading ? (
         <MarketplaceSkeleton />
       ) : error ? (
@@ -63,9 +62,7 @@ export function DonationMarketplace() {
         <EmptyState />
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {items.map((item) => (
-            <DonationCard key={item.id} item={item} />
-          ))}
+          {items.map((item) => <DonationCard key={item.id} item={item} />)}
         </div>
       )}
     </div>
@@ -86,60 +83,24 @@ function DonationCard({ item }: { item: DonationListing }) {
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="grid gap-2 text-sm text-slate-600">
-          <span className="flex items-center gap-2">
-            <PackageOpen className="h-4 w-4 text-emerald-700" />
-            {item.storeName} · {item.storeLocation}
-          </span>
-          <span className="flex items-center gap-2">
-            <CalendarDays className="h-4 w-4 text-emerald-700" />
-            Expires {item.expiryDate}
-          </span>
-          <span className="flex items-center gap-2">
-            <MapPin className="h-4 w-4 text-emerald-700" />
-            Pickup: {item.pickupWindow}
-          </span>
+          <span className="flex items-center gap-2"><PackageOpen className="h-4 w-4 text-emerald-700" />{item.storeName} · {item.storeLocation}</span>
+          <span className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-emerald-700" />Expires {item.expiryDate}</span>
+          <span className="flex items-center gap-2"><MapPin className="h-4 w-4 text-emerald-700" />Pickup: {item.pickupWindow}</span>
         </div>
-        <Button asChild className="w-full">
-          <Link href={`/donations/${item.id}`}>View &amp; request</Link>
-        </Button>
+        <Button asChild className="w-full"><Link href={`/donations/${item.id}`}>View &amp; request</Link></Button>
       </CardContent>
     </Card>
   );
 }
 
 function MarketplaceSkeleton() {
-  return (
-    <div className="grid gap-4 md:grid-cols-2">
-      {[0, 1].map((item) => (
-        <div key={item} className="h-64 animate-pulse rounded-xl border bg-slate-100" />
-      ))}
-    </div>
-  );
+  return <div className="grid gap-4 md:grid-cols-2">{[0, 1].map((item) => <div key={item} className="h-64 animate-pulse rounded-xl border bg-slate-100" />)}</div>;
 }
 
 function EmptyState() {
-  return (
-    <div className="rounded-xl border border-dashed bg-white p-10 text-center">
-      <PackageOpen className="mx-auto h-8 w-8 text-slate-400" />
-      <h2 className="mt-3 font-semibold">No donations available</h2>
-      <p className="mt-1 text-sm text-slate-500">Try another category or check back later.</p>
-    </div>
-  );
+  return <div className="rounded-xl border border-dashed bg-white p-10 text-center"><PackageOpen className="mx-auto h-8 w-8 text-slate-400" /><h2 className="mt-3 font-semibold">No donations available</h2><p className="mt-1 text-sm text-slate-500">Try another category or check back later.</p></div>;
 }
 
 function StateBox({ message, retry }: { message: string; retry: () => void }) {
-  return (
-    <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5">
-      <div className="flex items-start gap-3">
-        <AlertCircle className="h-5 w-5 text-red-700" />
-        <div>
-          <p className="font-medium text-red-900">Could not load donations</p>
-          <p className="mt-1 text-sm text-red-800">{message}</p>
-          <Button variant="outline" size="sm" className="mt-3" onClick={retry}>
-            Try again
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
+  return <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5"><div className="flex items-start gap-3"><AlertCircle className="h-5 w-5 text-red-700" /><div><p className="font-medium text-red-900">Could not load donations</p><p className="mt-1 text-sm text-red-800">{message}</p><Button variant="outline" size="sm" className="mt-3" onClick={retry}>Try again</Button></div></div></div>;
 }
