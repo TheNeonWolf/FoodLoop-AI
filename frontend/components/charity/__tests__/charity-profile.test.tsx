@@ -2,7 +2,6 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../api/client", () => ({
-  mockMode: () => true,
   fetchCharityProfile: vi.fn(async () => ({
     charityId: "CHARITY-001",
     name: "City Harvest Kitchen",
@@ -15,13 +14,26 @@ vi.mock("../api/client", () => ({
 import { CharityProfileView } from "../charity-profile-view";
 
 describe("CharityProfileView", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
   it("renders the demo charity profile", async () => {
     render(<CharityProfileView />);
     expect(await screen.findByText("City Harvest Kitchen")).toBeInTheDocument();
   });
 
-  it("labels preference saving as session-only in mock mode", async () => {
+  it("explains that preference persistence is browser-local", async () => {
     render(<CharityProfileView />);
-    expect(await screen.findByText(/Preference changes are local/)).toBeInTheDocument();
+    expect(await screen.findByText(/Preferences are saved only in this browser/)).toBeInTheDocument();
+  });
+
+  it("allows a preference to be selected and saved", async () => {
+    render(<CharityProfileView />);
+    const produce = await screen.findByRole("button", { name: "Produce" });
+    produce.click();
+    const save = screen.getByRole("button", { name: "Save preferences" });
+    save.click();
+    expect(screen.getByRole("status")).toHaveTextContent("Preferences saved on this browser.");
   });
 });
