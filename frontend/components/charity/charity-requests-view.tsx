@@ -15,8 +15,7 @@ export function CharityRequestsView() {
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   async function load() {
-    setLoading(true);
-    setError("");
+    setLoading(true); setError("");
     try { setRequests(await fetchRequests()); }
     catch (reason) { setError(reason instanceof Error ? reason.message : "Could not load requests."); }
     finally { setLoading(false); }
@@ -25,16 +24,13 @@ export function CharityRequestsView() {
   useEffect(() => { void load(); }, []);
 
   async function cancelRequest(request: DonationRequest) {
-    setUpdatingId(request.id);
-    setError("");
+    setUpdatingId(request.id); setError("");
     try {
       await updateRequestStatus(request.id, "cancelled");
       setRequests((items) => items.map((item) => item.id === request.id ? { ...item, status: "cancelled" } : item));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not cancel request.");
-    } finally {
-      setUpdatingId(null);
-    }
+    } finally { setUpdatingId(null); }
   }
 
   return (
