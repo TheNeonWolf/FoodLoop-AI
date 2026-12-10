@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api/client", () => ({
   fetchCharityProfile: vi.fn(async () => ({
@@ -30,10 +30,9 @@ describe("CharityProfileView", () => {
 
   it("allows a preference to be selected and saved", async () => {
     render(<CharityProfileView />);
-    const produce = await screen.findByRole("button", { name: "Produce" });
-    produce.click();
-    const save = screen.getByRole("button", { name: "Save preferences" });
-    save.click();
+    fireEvent.click(await screen.findByRole("button", { name: "Produce" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
     expect(screen.getByRole("status")).toHaveTextContent("Preferences saved on this browser.");
+    expect(JSON.parse(window.localStorage.getItem("foodloop-charity-preferences") ?? "[]")).toContain("Produce");
   });
 });
