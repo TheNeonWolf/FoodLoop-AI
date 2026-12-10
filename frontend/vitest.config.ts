@@ -14,9 +14,5 @@ export default defineConfig({
       "components/donations/__tests__/**/*.test.{ts,tsx}",
     ],
   },
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "."),
-    },
-  },
+  resolve: { alias: { "@": path.resolve(__dirname, ".") } },
 });
