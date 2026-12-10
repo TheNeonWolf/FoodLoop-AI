@@ -1,14 +1,82 @@
 
 import math
+import os
+
 from collections import defaultdict
+from datetime import timedelta
+from pathlib import Path
 
 from app.schemas.forecast import ForecastPredictionOutput
 from app.services.demand_forecasting import predict_daily_demand
 from app.services.surplus_service import calculate_surplus
 
 
+DEMO_PRODUCTS = {
+    ("STORE-001", "PROD-101"),
+    ("STORE-001", "PROD-102"),
+    ("STORE-001", "PROD-103"),
+    ("STORE-001", "PROD-104"),
+    ("STORE-002", "PROD-101"),
+    ("STORE-002", "PROD-105"),
+    ("STORE-002", "PROD-106"),
+    ("STORE-002", "PROD-107")
+}
+
+MODEL_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "ml"
+    / "models"
+    / "demand_model.pkl"
+)
+
+
 class RealForecastProvider:
-    model_version = "historical-baseline-v1"
+
+    def __init__(self):
+        self.demo_mode = (
+            os.getenv("FOODLOOP_ML_DEMO", "0") == "1"
+        )
+
+        self.model_version = (
+            "hybrid-synthetic-demo-v1"
+            if self.demo_mode and MODEL_PATH.exists()
+            else "historical-baseline-v1"
+        )
+
+    def forecast_demand(self, batch, daily_demand, days):
+        if days <= 0:
+            return 0.0, "historical-baseline-v1"
+
+        key = (batch.store_id, batch.product_id)
+
+        if (
+            self.demo_mode
+            and key in DEMO_PRODUCTS
+            and MODEL_PATH.exists()
+        ):
+            from app.services.ml_forecasting import predict_ml_demand
+
+            start_date = (
+                batch.expiry_date
+                - timedelta(days=batch.days_until_expiry)
+            )
+
+            demand = predict_ml_demand(
+                batch.store_id,
+                batch.product_id,
+                start_date,
+                days
+            )
+
+            return demand, "random-forest-synthetic-v1"
+
+        if daily_demand is None:
+            return None, "insufficient-data-v1"
+
+        return (
+            daily_demand * days,
+            "historical-baseline-v1"
+        )
 
     def predict(self, batches):
         predictions = []
@@ -19,6 +87,7 @@ class RealForecastProvider:
             grouped_batches[key].append(batch)
 
         for group in grouped_batches.values():
+
             group.sort(
                 key=lambda batch: (
                     batch.expiry_date,
@@ -35,32 +104,40 @@ class RealForecastProvider:
             for batch in group:
                 days = batch.days_until_expiry
                 surplus = 0
+                version = "outside-forecast-window-v1"
 
-                if daily_demand is not None and days >= 0:
+                if days > 0:
                     forecast_days = min(
                         days, batch.horizon_days
                     )
 
-                    total_demand = math.ceil(
-                        daily_demand * forecast_days
+                    demand, version = self.forecast_demand(
+                        batch,
+                        daily_demand,
+                        forecast_days
                     )
 
-                    remaining_demand = max(
-                        total_demand - allocated_demand, 0
-                    )
-
-                    expected_sales = min(
-                        batch.stock_quantity,
-                        remaining_demand
-                    )
-
-                    allocated_demand += expected_sales
-
-                    if 0 < days <= batch.horizon_days:
-                        surplus = calculate_surplus(
-                            batch.stock_quantity,
-                            expected_sales
+                    if demand is not None:
+                        remaining_demand = max(
+                            math.ceil(demand)
+                            - allocated_demand,
+                            0
                         )
+
+                        expected_sales = min(
+                            batch.stock_quantity,
+                            remaining_demand
+                        )
+
+                        allocated_demand += expected_sales
+
+                        if days <= batch.horizon_days:
+                            surplus = calculate_surplus(
+                                batch.stock_quantity,
+                                expected_sales
+                            )
+                        else:
+                            version = "outside-forecast-window-v1"
 
                 predictions.append(
                     ForecastPredictionOutput(
@@ -69,7 +146,7 @@ class RealForecastProvider:
                         batch_id=batch.batch_id,
                         predicted_surplus_qty=int(surplus),
                         confidence_score=0.0,
-                        model_version=self.model_version
+                        model_version=version
                     )
                 )
 
