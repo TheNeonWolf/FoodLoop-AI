@@ -3,10 +3,17 @@ def predict_daily_demand(sales_history):
     if not sales_history:
         return None
 
-    total_sales = sum(sale.units_sold for sale in sales_history)
-    average_sales = total_sales / len(sales_history)
+    sorted_sales = sorted(
+        sales_history, key=lambda sale: sale.date
+    )
 
-    return average_sales
+    recent_sales = sorted_sales[-14:]
+
+    total_sales = sum(
+        sale.units_sold for sale in recent_sales
+    )
+
+    return total_sales / len(recent_sales)
 
 
 def predict_demand(sales_history, days):
