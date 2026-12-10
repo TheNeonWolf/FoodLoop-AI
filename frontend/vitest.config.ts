@@ -8,7 +8,11 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./vitest.setup.ts"],
-    include: ["components/retailer/__tests__/**/*.test.{ts,tsx}"],
+    include: [
+      "components/retailer/__tests__/**/*.test.{ts,tsx}",
+      "components/charity/__tests__/**/*.test.{ts,tsx}",
+      "components/donations/__tests__/**/*.test.{ts,tsx}",
+    ],
   },
   resolve: {
     alias: {
