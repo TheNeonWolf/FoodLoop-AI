@@ -6,6 +6,11 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from app.services.matching_provider import (
+    MatchingProviderError,
+    MockCharityMatcherProvider,
+    get_charity_matcher_provider,
+)
 
 from app.models import Donation, DonationRequest, InventoryBatch
 from app.schemas.matching import (
@@ -69,6 +74,10 @@ def test_matches_endpoint_with_mock_provider_and_no_side_effects(
     client: TestClient, seeded_db: Session
 ) -> None:
     don1_id, _ = _seed_two_store_donations(client)
+    
+    client.app.dependency_overrides[get_charity_matcher_provider] = (
+        lambda: MockCharityMatcherProvider()
+    )
 
     resp = client.get(f"/api/v1/matches?donation_id={don1_id}")
     assert resp.status_code == 200

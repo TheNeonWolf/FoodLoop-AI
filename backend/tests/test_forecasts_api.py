@@ -62,6 +62,10 @@ def test_run_forecasts_with_mock_provider_and_no_side_effects(
         for b in seeded_db.scalars(select(InventoryBatch)).all()
     }
 
+    client.app.dependency_overrides[get_forecast_provider] = (
+        lambda: MockForecastProvider()
+    )
+
     resp = client.post(
         "/api/v1/forecasts/run",
         json={"store_id": "STORE-001", "horizon_days": 3},

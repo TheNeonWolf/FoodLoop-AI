@@ -76,5 +76,6 @@ class MockCharityMatcherProvider:
 
 
 def get_charity_matcher_provider() -> CharityMatcherProvider:
-    """Return the active CharityMatcherProvider instance (mock fixture by default)."""
-    return MockCharityMatcherProvider()
+    from app.services.charity_matching import WeightedCharityMatcher
+
+    return WeightedCharityMatcher()
