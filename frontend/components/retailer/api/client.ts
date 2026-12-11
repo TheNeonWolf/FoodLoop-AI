@@ -371,6 +371,12 @@ export async function fetchForecastsAndSurplus(
       const surplus = Number(item.predicted_surplus_qty ?? 0);
       const dateStr = String(item.expiry_date ?? "2026-12-08");
       return {
+        id:
+          item.id !== undefined && item.id !== null
+            ? String(item.id)
+            : undefined,
+        productId: item.product_id ? String(item.product_id) : undefined,
+        batchId: item.batch_id ? String(item.batch_id) : undefined,
         date: dateStr,
         label: String(item.product_id ?? dateStr),
         projectedDemand: Math.max(0, stock - surplus),
