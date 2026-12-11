@@ -1,7 +1,38 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import type { ForecastPoint } from "./api/types";
+
+/**
+ * Derive a stable identity key for a forecast point, preferring backend record ID
+ * and falling back to composite (productId, batchId, date, label) attributes.
+ */
+export function getForecastPointKey(point: ForecastPoint): string {
+  if (point.id && point.id.trim()) {
+    return `forecast-${point.id.trim()}`;
+  }
+  const composite = [
+    point.productId?.trim(),
+    point.batchId?.trim(),
+    point.date?.trim(),
+    point.label?.trim(),
+  ].filter((part): part is string => Boolean(part));
+
+  return composite.length > 0 ? composite.join("::") : "forecast-point";
+}
+
+function buildKeyedPoints(
+  points: ForecastPoint[]
+): Array<{ point: ForecastPoint; key: string }> {
+  const seenCounts = new Map<string, number>();
+  return points.map((point) => {
+    const baseKey = getForecastPointKey(point);
+    const count = seenCounts.get(baseKey) ?? 0;
+    seenCounts.set(baseKey, count + 1);
+    const key = count === 0 ? baseKey : `${baseKey}::${count + 1}`;
+    return { point, key };
+  });
+}
 
 export function ForecastChart({
   points,
@@ -10,14 +41,19 @@ export function ForecastChart({
   points: ForecastPoint[];
   horizonDays: number;
 }) {
-  const [selectedIndex, setSelectedIndex] = useState<number>(0);
+  const keyedPoints = useMemo(() => buildKeyedPoints(points), [points]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
-  if (points.length === 0) {
+  if (keyedPoints.length === 0) {
     return null;
   }
 
-  const activeIndex = Math.min(selectedIndex, points.length - 1);
-  const activePoint = points[activeIndex];
+  const matchedIndex =
+    selectedKey !== null
+      ? keyedPoints.findIndex((entry) => entry.key === selectedKey)
+      : -1;
+  const activeIndex = matchedIndex >= 0 ? matchedIndex : 0;
+  const activePoint = keyedPoints[activeIndex].point;
 
   const width = 680;
   const height = 240;
@@ -86,6 +122,7 @@ export function ForecastChart({
         >
           <span className="font-semibold text-foreground">
             {activePoint.label}
+            {activePoint.batchId ? ` · ${activePoint.batchId}` : ""}
           </span>
           <span className="text-muted-foreground">
             On hand:{" "}
@@ -142,7 +179,7 @@ export function ForecastChart({
           })}
 
           {/* Stock bars + surplus highlight cap */}
-          {points.map((point, index) => {
+          {keyedPoints.map(({ point, key }, index) => {
             const cx = padLeft + index * barSlotW + barSlotW / 2;
             const bx = cx - barW / 2;
             const stockY = yPos(point.onHandStock);
@@ -155,7 +192,7 @@ export function ForecastChart({
             const isSelected = index === activeIndex;
 
             return (
-              <g key={point.date}>
+              <g key={key}>
                 {/* Base stock bar */}
                 <rect
                   x={bx}
@@ -210,13 +247,13 @@ export function ForecastChart({
           />
 
           {/* Interactive nodes */}
-          {points.map((point, index) => {
+          {keyedPoints.map(({ point, key }, index) => {
             const cx = padLeft + index * barSlotW + barSlotW / 2;
             const cy = yPos(point.projectedDemand);
             const isSelected = index === activeIndex;
             return (
               <circle
-                key={`${point.date}-dot`}
+                key={`${key}-dot`}
                 cx={cx}
                 cy={cy}
                 r={isSelected ? 4.5 : 3.2}
@@ -235,13 +272,13 @@ export function ForecastChart({
         role="group"
         aria-label="Inspect forecast day details"
       >
-        {points.map((point, index) => {
+        {keyedPoints.map(({ point, key }, index) => {
           const isSelected = index === activeIndex;
           return (
             <button
-              key={point.date}
+              key={`${key}-btn`}
               type="button"
-              onClick={() => setSelectedIndex(index)}
+              onClick={() => setSelectedKey(key)}
               aria-pressed={isSelected}
               className={`rounded border px-2 py-1 text-xs transition-colors ${
                 isSelected
@@ -250,6 +287,7 @@ export function ForecastChart({
               }`}
             >
               {point.label}
+              {point.batchId ? ` (${point.batchId})` : ""}
             </button>
           );
         })}

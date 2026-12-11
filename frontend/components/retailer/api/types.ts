@@ -76,6 +76,9 @@ export interface InventoryImportSummary {
 }
 
 export interface ForecastPoint {
+  id?: string;
+  productId?: string;
+  batchId?: string;
   date: string;
   label: string;
   projectedDemand: number;
