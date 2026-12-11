@@ -34,6 +34,19 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        """Normalize Railway postgres:// or postgresql:// URLs to use psycopg v3."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith("postgres://"):
+                return "postgresql+psycopg://" + stripped[len("postgres://") :]
+            if stripped.startswith("postgresql://"):
+                return "postgresql+psycopg://" + stripped[len("postgresql://") :]
+            return stripped
+        return value
+
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: str | list[str]) -> list[str]:

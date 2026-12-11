@@ -1,0 +1,32 @@
+# Git & IDE metadata
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# Local secrets & environment files
+.env
+.env.*
+!.env.example
+
+# Frontend application (deployed separately)
+frontend/
+
+# Documentation & local compose
+docs/
+docker-compose.yml
+README.md
+
+# Python caches, test caches, virtualenvs, and local databases
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+backend/tests/
+backend/README.md
