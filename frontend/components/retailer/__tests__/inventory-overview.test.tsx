@@ -80,4 +80,49 @@ describe("InventoryOverviewView", () => {
       screen.getByRole("button", { name: /use mock data/i })
     ).toBeInTheDocument();
   });
+
+  it("shows a 409 donation error in the dialog without a page-level load error", async () => {
+    const user = userEvent.setup();
+    const detail =
+      "Requested donation quantity (18) exceeds available unallocated batch stock (17)";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method === "POST"
+          ? new Response(
+              JSON.stringify({ detail, error_code: "INSUFFICIENT_INVENTORY", errors: [] }),
+              { status: 409, headers: { "Content-Type": "application/json" } }
+            )
+          : new Response(
+              JSON.stringify([
+                {
+                  id: "1",
+                  product_id: "PROD-1",
+                  product_name: "Test Yogurt",
+                  batch_id: "BATCH-2026-104A",
+                  stock_quantity: 35,
+                  expiry_date: "2099-01-01",
+                  days_until_expiry: 3,
+                },
+              ]),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+      )
+    );
+
+    render(
+      <RetailerProvider initialMode="live" initialStoreId="STORE-001">
+        <InventoryOverviewView />
+      </RetailerProvider>
+    );
+
+    await user.click(
+      (await screen.findAllByRole("button", { name: /create donation/i }))[0]
+    );
+    await user.click(screen.getByRole("button", { name: /publish donation/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.queryByText(/could not load/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
 });

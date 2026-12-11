@@ -34,6 +34,19 @@ describe("DonationMarketplace", () => {
 
   it("links to the donation detail page", async () => {
     render(<DonationMarketplace />);
-    expect(await screen.findByRole("link", { name: "View & request" })).toHaveAttribute("href", "/donations/4");
+    expect(await screen.findByRole("link", { name: /View and request Greek Yogurt 500g/ })).toHaveAttribute("href", "/donations/4");
+  });
+});
+
+describe("expiry and quantity display", () => {
+  it("shows relative expiry with warning style and x of y left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 11, 9, 0, 0));
+    try {
+      render(<DonationMarketplace />);
+      expect(await screen.findByText(/expires tomorrow/)).toBeInTheDocument();
+      expect(screen.getByText("10 of 15 left")).toBeInTheDocument();
+      expect(screen.getByText(/Expires 2026-12-12/).parentElement?.className).toMatch(/text-urgency-soon/);
+    } finally { vi.useRealTimers(); }
   });
 });

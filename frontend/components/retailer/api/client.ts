@@ -624,9 +624,12 @@ export async function createDonationListing(
   }
 
   if (!response.ok) {
+    const err = (await parseJsonSafe(response)) as Record<string, unknown> | null;
+    const detail = typeof err?.detail === "string" ? err.detail : null;
     throw new ApiClientError(
-      `Failed to create donation listing (HTTP ${response.status}).`,
-      response.status
+      detail ?? `Failed to create donation listing (HTTP ${response.status}).`,
+      response.status,
+      typeof err?.error_code === "string" ? err.error_code : undefined
     );
   }
 

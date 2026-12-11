@@ -93,6 +93,7 @@ export function InventoryOverviewView() {
   const [pickupEnd, setPickupEnd] = useState("18:30");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [submittingDonation, setSubmittingDonation] = useState(false);
+  const [donationError, setDonationError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -160,6 +161,7 @@ export function InventoryOverviewView() {
 
   const handleOpenDonate = (item: InventoryItem) => {
     setDonateItem(item);
+    setDonationError(null);
     setDonateQty(String(Math.max(1, Math.min(item.quantity, Math.ceil(item.quantity / 2)))));
   };
 
@@ -167,6 +169,7 @@ export function InventoryOverviewView() {
     e.preventDefault();
     if (!donateItem) return;
     const qty = Math.max(1, Number(donateQty) || 1);
+    setDonationError(null);
     setSubmittingDonation(true);
     try {
       const created = await createDonationListing(
@@ -198,12 +201,11 @@ export function InventoryOverviewView() {
       );
       setDonateItem(null);
     } catch (err) {
-      setError(
+      setDonationError(
         err instanceof ApiClientError
           ? err.message
           : "Could not create donation listing."
       );
-      setDonateItem(null);
     } finally {
       setSubmittingDonation(false);
     }
@@ -633,6 +635,11 @@ export function InventoryOverviewView() {
                 />
               </div>
             </div>
+            {donationError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {donationError}
+              </p>
+            ) : null}
             <DialogFooter>
               <Button
                 type="button"

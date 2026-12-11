@@ -167,6 +167,7 @@ export function DemoEntryView() {
 
   // Approve donation modal state
   const [approveModalOpen, setApproveModalOpen] = useState(false);
+  const [donationError, setDonationError] = useState<string | null>(null);
   const [donateQty, setDonateQty] = useState("15");
   const [pickupStart, setPickupStart] = useState("09:00");
   const [pickupEnd, setPickupEnd] = useState("17:00");
@@ -395,6 +396,7 @@ export function DemoEntryView() {
     e.preventDefault();
     if (!selectedBatch) return;
     const qty = Math.max(1, Number(donateQty) || 1);
+    setDonationError(null);
     setSubmittingDonation(true);
     try {
       const created = await createDonationListing(
@@ -423,12 +425,11 @@ export function DemoEntryView() {
       );
       setApproveModalOpen(false);
     } catch (err) {
-      setError(
+      setDonationError(
         err instanceof ApiClientError
           ? err.message
           : "Could not publish donation listing."
       );
-      setApproveModalOpen(false);
     } finally {
       setSubmittingDonation(false);
     }
@@ -739,7 +740,10 @@ export function DemoEntryView() {
                     <Button
                       type="button"
                       disabled={!foodSafetyChecked}
-                      onClick={() => setApproveModalOpen(true)}
+                      onClick={() => {
+                        setDonationError(null);
+                        setApproveModalOpen(true);
+                      }}
                       className="h-9 w-full rounded-xl bg-[#D9410C] font-semibold text-white hover:bg-[#B83609] active:scale-[0.98] transition-[background-color,transform] disabled:bg-slate-200 disabled:text-slate-600 disabled:opacity-100"
                     >
                       <HandHeart className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1275,6 +1279,11 @@ export function DemoEntryView() {
                 />
               </div>
             </div>
+            {donationError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {donationError}
+              </p>
+            ) : null}
             <DialogFooter>
               <Button
                 type="button"

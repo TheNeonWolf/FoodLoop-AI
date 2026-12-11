@@ -59,11 +59,12 @@ export function DonationsManagementView() {
 
   // Create listing modal state
   const [createOpen, setCreateOpen] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [formSku, setFormSku] = useState("");
   const [formProductName, setFormProductName] = useState("");
   const [formQuantity, setFormQuantity] = useState("20");
   const [formUnit, setFormUnit] = useState("packs");
-  const [formExpiryDate, setFormExpiryDate] = useState("2026-12-08");
+  const [formExpiryDate, setFormExpiryDate] = useState(() => new Date().toLocaleDateString("en-CA"));
   const [formPickupStart, setFormPickupStart] = useState("16:00");
   const [formPickupEnd, setFormPickupEnd] = useState("18:30");
   const [formStorage, setFormStorage] = useState<StorageType>("chilled");
@@ -220,6 +221,7 @@ export function DonationsManagementView() {
 
   const handleCreateListingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreateError(null);
     setSubmittingCreate(true);
     try {
       const created = await createDonationListing(
@@ -246,7 +248,7 @@ export function DonationsManagementView() {
       setFormProductName("");
       setFormNotes("");
     } catch (err) {
-      setError(
+      setCreateError(
         err instanceof ApiClientError
           ? err.message
           : "Unable to create donation listing."
@@ -604,7 +606,13 @@ export function DonationsManagementView() {
       )}
 
       {/* New donation listing dialog */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (open) setCreateError(null);
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>New donation listing</DialogTitle>
@@ -720,6 +728,11 @@ export function DonationsManagementView() {
               />
             </div>
 
+            {createError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {createError}
+              </p>
+            ) : null}
             <DialogFooter>
               <Button
                 type="button"
