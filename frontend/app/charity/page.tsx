@@ -1,5 +1,5 @@
-import { CharityProfileView } from "@/components/charity/charity-profile-view";
+import { DonationMarketplace } from "@/components/donations/donation-marketplace";
 
-export default function CharityProfilePage() {
-  return <CharityProfileView />;
+export default function CharityMarketplacePage() {
+  return <DonationMarketplace />;
 }

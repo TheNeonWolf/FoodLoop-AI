@@ -1,6 +1,6 @@
-import { DonationDetailView } from "@/components/donations/donation-detail-view";
+import { redirect } from "next/navigation";
 
 export default async function DonationDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return <DonationDetailView donationId={Number(id)} />;
+  redirect(`/charity/donations/${id}`);
 }

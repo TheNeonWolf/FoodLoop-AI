@@ -21,7 +21,7 @@ import { CharityRequestsView } from "../charity-requests-view";
 describe("CharityRequestsView", () => {
   it("renders approved request status", async () => {
     render(<CharityRequestsView />);
-    expect(await screen.findByText("Request #12")).toBeInTheDocument();
+    expect(await screen.findByText(/Request #12/)).toBeInTheDocument();
     expect(screen.getByText("Approved — coordinate pickup with retailer")).toBeInTheDocument();
   });
 });

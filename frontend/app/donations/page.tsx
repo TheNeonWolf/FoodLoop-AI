@@ -1,5 +1,5 @@
-import { DonationMarketplace } from "@/components/donations/donation-marketplace";
+import { redirect } from "next/navigation";
 
 export default function DonationsPage() {
-  return <DonationMarketplace />;
+  redirect("/charity");
 }

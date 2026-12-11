@@ -9,6 +9,7 @@ import {
   Boxes,
   FlaskConical,
   HandHeart,
+  HeartHandshake,
   HelpCircle,
   LayoutDashboard,
   Menu,
@@ -103,8 +104,9 @@ export function RetailerShell({ children }: { children: React.ReactNode }) {
               href="/retailer"
               className="flex items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9410C]"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#D9410C] text-white font-semibold text-xs">
-                FL
+              {/* Same mark as the charity header; orange here, green there */}
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#D9410C] text-white">
+                <HeartHandshake className="h-4 w-4" aria-hidden />
               </span>
               <div className="leading-tight">
                 <span className="block text-sm font-semibold tracking-tight text-slate-900">
